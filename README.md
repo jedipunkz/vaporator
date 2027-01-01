@@ -179,14 +179,13 @@ All seven fields are required. If the text does not say something, write `null`,
 Download the model (712 MB) and keep its first 9 layers.
 
 ```sh
-pip install onnx
 mkdir -p model
 BASE=https://huggingface.co/Xenova/bert-base-multilingual-cased/resolve/main
 for f in config.json tokenizer.json tokenizer_config.json special_tokens_map.json; do
   curl -fL -o model/$f $BASE/$f
 done
 curl -fL -o full.onnx $BASE/onnx/model.onnx
-python scripts/cut_model.py full.onnx model/model.onnx
+go run ./scripts/cutmodel full.onnx model/model.onnx
 ./vaporator score --input testdata/cases.jsonl --bert-dir model
 ```
 

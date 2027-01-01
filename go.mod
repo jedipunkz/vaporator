@@ -4,11 +4,13 @@ go 1.27.5
 
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
+	github.com/gomlx/compute-onnx v0.1.42
 	github.com/ikawaha/kagome-dict/ipa v1.2.7
 	github.com/ikawaha/kagome/v2 v2.11.1
 	github.com/kljensen/snowball v0.10.0
 	github.com/knights-analytics/hugot v0.9.1
 	golang.org/x/text v0.45.0
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
@@ -21,7 +23,6 @@ require (
 	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/gomlx/compute v0.1.41 // indirect
 	github.com/gomlx/compute-cuda v0.1.6 // indirect
-	github.com/gomlx/compute-onnx v0.1.42 // indirect
 	github.com/gomlx/exceptions v0.0.3 // indirect
 	github.com/gomlx/go-huggingface v0.4.49 // indirect
 	github.com/gomlx/go-xla v0.4.41 // indirect
@@ -48,6 +49,5 @@ require (
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 )
