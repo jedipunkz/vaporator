@@ -125,6 +125,8 @@ github.com/invopop/jsonschema v0.14.0 h1:MHQqLhvpNUZfw+hM3AZDYK7jxO8FZoQeQM77g8i
 github.com/invopop/jsonschema v0.14.0/go.mod h1:ygm6C2EaVNMBDPpaPlnOA2pFAxBnxGjFlMZABxm9n2I=
 github.com/janpfeifer/go-benchmarks v0.1.1 h1:gLLy07/JrOKSnMWeUxSnjTdhkglgmrNR2IBDnR4kRqw=
 github.com/janpfeifer/go-benchmarks v0.1.1/go.mod h1:5AagXCOUzevvmYFQalcgoa4oWPyH1IkZNckolGWfiSM=
+github.com/kljensen/snowball v0.10.0 h1:8qgaBLraSuUVHtGH5tJ+VdGpqgfcaE2WkswL/C3nVhY=
+github.com/kljensen/snowball v0.10.0/go.mod h1:bJcxtur1W5Qw4fVj9tk5W88zyRcGQQjqahFErdcDTHk=
 github.com/knights-analytics/hugot v0.9.1 h1:GsIqd3A4JFptdJgFebHn7P079CM3Cyv0EeahblOw774=
 github.com/knights-analytics/hugot v0.9.1/go.mod h1:9iDSUbYoDiFvKD3F+jofhLcYaNZXkyIE+mz+39uFR+o=
 github.com/knights-analytics/ortgenai v0.3.6 h1:6NUoM9zKE1GXznYSp4euvLuhKw5V9+8jMZb6cwW32vk=

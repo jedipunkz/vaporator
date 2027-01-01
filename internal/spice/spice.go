@@ -81,36 +81,53 @@ type tuple struct {
 
 // Score is the F1 of the tuples of two graphs. ok is false when neither graph
 // has a tuple.
-func Score(tok *metrics.Tokenizer, hyp, ref Graph) (f1 float64, ok bool) {
-	h, r := tuples(tok, hyp), tuples(tok, ref)
+func Score(tok *metrics.Tokenizer, lang metrics.Language, hyp, ref Graph) (f1 float64, ok bool) {
+	h, r := tuples(tok, lang, hyp), tuples(tok, lang, ref)
 	if len(h)+len(r) == 0 {
 		return 0, false
 	}
 	return metrics.TupleF1(h, r), true
 }
 
-func tuples(tok *metrics.Tokenizer, g Graph) []tuple {
+func tuples(tok *metrics.Tokenizer, lang metrics.Language, g Graph) []tuple {
 	var out []tuple
 	for _, o := range g.Objects {
-		out = append(out, tuple{1, canonical(tok, o), "", ""})
+		out = append(out, tuple{1, canonical(tok, lang, o), "", ""})
 	}
 	for _, a := range g.Attributes {
-		out = append(out, tuple{2, canonical(tok, a.Object), canonical(tok, a.Attribute), ""})
+		out = append(out, tuple{2, canonical(tok, lang, a.Object), canonical(tok, lang, a.Attribute), ""})
 	}
 	for _, r := range g.Relations {
-		out = append(out, tuple{3, canonical(tok, r.Subject), canonical(tok, r.Relation), canonical(tok, r.Object)})
+		out = append(out, tuple{3, canonical(tok, lang, r.Subject), canonical(tok, lang, r.Relation), canonical(tok, lang, r.Object)})
 	}
 	return out
 }
 
-// canonical drops particles, punctuation and the endings of tense and
-// politeness, and puts the other words in dictionary form. It keeps negation.
-func canonical(tok *metrics.Tokenizer, s string) string {
+// functionWords are English words that say as little as the Japanese particles
+// and endings that canonical drops.
+var functionWords = map[string]bool{
+	"a": true, "an": true, "the": true,
+	"am": true, "is": true, "are": true, "was": true, "were": true, "be": true, "been": true, "being": true,
+	"has": true, "have": true, "had": true, "do": true, "does": true, "did": true,
+}
+
+// canonical drops particles, articles, punctuation and the endings or helper
+// verbs of tense and politeness, and puts the other words in dictionary form.
+// It keeps negation.
+func canonical(tok *metrics.Tokenizer, lang metrics.Language, s string) string {
 	s = strings.ToLower(norm.NFKC.String(s))
 	var words []string
-	for _, t := range tok.Tokenize(s) {
+	for _, t := range tok.Tokenize(s, lang) {
+		if lang == metrics.English {
+			if functionWords[t.Surface] {
+				continue
+			}
+			if strings.HasSuffix(t.Surface, "n't") || t.Surface == "cannot" {
+				t.Base = "not"
+			}
+		}
 		switch t.POS {
-		case "助詞", "記号":
+		case "助詞", metrics.Punctuation:
 			continue
 		case "助動詞":
 			if t.Base == "た" || t.Base == "だ" || t.Base == "です" || t.Base == "ます" {

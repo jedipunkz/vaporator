@@ -31,6 +31,7 @@ var Names = [...]string{"BLEU", "ROUGE-L", "METEOR", "CIDEr-D", "SPICE-LLM", "BE
 // Result has everything that is known about one case.
 type Result struct {
 	ID        string
+	Language  metrics.Language   // how the texts were split into words
 	Facts     []facts.Comparison // nil when the facts could not be compared
 	Precision Value
 	Recall    Value
@@ -57,7 +58,7 @@ func (s *Scorer) Run(ctx context.Context, cases []input.Case, corpus []string, d
 	for _, text := range corpus {
 		if !seen[text] {
 			seen[text] = true
-			refs = append(refs, [][]string{metrics.Surfaces(s.Tokenizer.Tokenize(text))})
+			refs = append(refs, [][]string{metrics.Surfaces(s.Tokenizer.Tokenize(text, metrics.Detect(text)))})
 		}
 	}
 	r := run{
@@ -96,8 +97,9 @@ type run struct {
 }
 
 func (r *run) score(ctx context.Context, c input.Case) Result {
-	res := Result{ID: c.ID}
-	hyp, ref := r.Tokenizer.Tokenize(c.Hyp), r.Tokenizer.Tokenize(c.Ref)
+	lang := metrics.Detect(c.Ref, c.Hyp)
+	res := Result{ID: c.ID, Language: lang}
+	hyp, ref := r.Tokenizer.Tokenize(c.Hyp, lang), r.Tokenizer.Tokenize(c.Ref, lang)
 	h, rs := metrics.Surfaces(hyp), [][]string{metrics.Surfaces(ref)}
 	res.Metrics[0] = some(metrics.BLEU(h, rs), 1)
 	res.Metrics[1] = some(metrics.ROUGEL(h, rs, RougeBeta), 1)
@@ -110,7 +112,7 @@ func (r *run) score(ctx context.Context, c input.Case) Result {
 
 	var wg sync.WaitGroup
 	wg.Go(func() { r.compareFacts(ctx, c, &res) })
-	wg.Go(func() { res.Metrics[4] = r.spice(ctx, c) })
+	wg.Go(func() { res.Metrics[4] = r.spice(ctx, c, lang) })
 	wg.Go(func() { res.Metrics[5] = r.bertScore(ctx, c) })
 	wg.Wait()
 	return res
@@ -159,7 +161,7 @@ func (r *run) compareFacts(ctx context.Context, c input.Case, res *Result) {
 	res.FactF1 = rate(f1, "one of the texts has no facts")
 }
 
-func (r *run) spice(ctx context.Context, c input.Case) Value {
+func (r *run) spice(ctx context.Context, c input.Case, lang metrics.Language) Value {
 	if r.LLM == nil {
 		return none(noLLM, 1)
 	}
@@ -172,7 +174,7 @@ func (r *run) spice(ctx context.Context, c input.Case) Value {
 	if err != nil {
 		return none(err.Error(), 1)
 	}
-	f1, ok := spice.Score(r.Tokenizer, *hyp, *ref)
+	f1, ok := spice.Score(r.Tokenizer, lang, *hyp, *ref)
 	if !ok {
 		return none("no objects in either text", 1)
 	}

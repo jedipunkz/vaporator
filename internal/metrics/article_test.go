@@ -40,7 +40,7 @@ func TestArticleMeans(t *testing.T) {
 	for _, c := range cases {
 		if !seen[c.Ref] {
 			seen[c.Ref] = true
-			refs = append(refs, [][]string{Surfaces(tok.Tokenize(c.Ref))})
+			refs = append(refs, [][]string{Surfaces(tok.Tokenize(c.Ref, Japanese))})
 		}
 	}
 	cider := NewCIDEr(refs)
@@ -63,7 +63,7 @@ func TestArticleMeans(t *testing.T) {
 		if got[kind] == nil {
 			continue // the article does not score this kind
 		}
-		hyp, ref := tok.Tokenize(c.Hyp), tok.Tokenize(c.Ref)
+		hyp, ref := tok.Tokenize(c.Hyp, Japanese), tok.Tokenize(c.Ref, Japanese)
 		h, r := Surfaces(hyp), [][]string{Surfaces(ref)}
 		s := [5]float64{BLEU(h, r), ROUGEL(h, r, 1), METEOR(hyp, [][]Token{ref}), cider.Score(h, r)}
 		if emb != nil {
