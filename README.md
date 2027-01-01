@@ -176,16 +176,10 @@ All seven fields are required. If the text does not say something, write `null`,
 
 ## Set up BERTScore
 
-Download the model (712 MB) and keep its first 9 layers.
+`make model` downloads the model (712 MB), keeps its first 9 layers, and writes the result (624 MB) to `model/`.
 
 ```sh
-mkdir -p model
-BASE=https://huggingface.co/Xenova/bert-base-multilingual-cased/resolve/main
-for f in config.json tokenizer.json tokenizer_config.json special_tokens_map.json; do
-  curl -fL -o model/$f $BASE/$f
-done
-curl -fL -o full.onnx $BASE/onnx/model.onnx
-go run ./scripts/cutmodel full.onnx model/model.onnx
+make model
 ./vaporator score --input testdata/cases.jsonl --bert-dir model
 ```
 

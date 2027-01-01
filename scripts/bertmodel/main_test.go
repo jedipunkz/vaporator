@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -35,5 +37,26 @@ func TestCut(t *testing.T) {
 	}
 	if want := []string{"a", "b", "w1", "ids", "b"}; !slices.Equal(got, want) {
 		t.Errorf("kept %q, want %q", got, want)
+	}
+}
+
+func TestFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/file" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("abc"))
+	}))
+	defer srv.Close()
+	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	if b, err := fetch(t.Context(), srv.URL+"/file", sum); err != nil || string(b) != "abc" {
+		t.Errorf("got %q, %v", b, err)
+	}
+	if _, err := fetch(t.Context(), srv.URL+"/file", "00"); err == nil {
+		t.Error("a wrong checksum gave no error")
+	}
+	if _, err := fetch(t.Context(), srv.URL+"/none", sum); err == nil {
+		t.Error("a missing file gave no error")
 	}
 }
