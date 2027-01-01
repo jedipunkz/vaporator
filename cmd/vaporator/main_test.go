@@ -10,12 +10,12 @@ import (
 )
 
 // A stand-in for the claude command. It tells the three kinds of request apart
-// by their schema, and "未復旧" in the text means not recovered.
+// by their schema, and "still" in the text means not recovered.
 const fakeClaude = `#!/bin/sh
 [ "$1" = --version ] && { echo fake; exit; }
 echo x >> "$FAKE_LOG"
 text=$(cat)
-r=true; case "$text" in *未復旧*) r=false;; *拒否*) exit 1;; esac
+r=true; case "$text" in *still*) r=false;; *crash*) exit 1;; esac
 case "$*" in
 *recovered*) o='{"target":"API","cause":null,"scope":null,"value":12,"unit":"percent","action":null,"recovered":'$r'}';;
 *relations*) o='{"objects":["API"],"attributes":[],"relations":[]}';;
@@ -37,9 +37,9 @@ func TestScore(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(fakeClaude), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	good := `{"id":"good","ref":"API の障害は復旧した。","hyp":"API の障害が直った。"}`
-	bad := `{"id":"bad","ref":"API の障害は復旧した。","hyp":"API の障害は未復旧。"}`
-	broken := `{"id":"broken","ref":"DB の障害。","hyp":"拒否"}`
+	good := `{"id":"good","ref":"The API recovered.","hyp":"The API works again."}`
+	bad := `{"id":"bad","ref":"The API recovered.","hyp":"The API is still down."}`
+	broken := `{"id":"broken","ref":"The DB failed.","hyp":"crash"}`
 	for _, tt := range []struct {
 		name, in string
 		code     int
@@ -79,10 +79,10 @@ func TestScore(t *testing.T) {
 
 func TestNoLLMOnePair(t *testing.T) {
 	ref := filepath.Join(t.TempDir(), "ref.txt")
-	if err := os.WriteFile(ref, []byte("\ufeffAPI が落ちた。\n"), 0o644); err != nil {
+	if err := os.WriteFile(ref, []byte("\ufeffThe API went down.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ := vaporator(t, "API が落ちた。", "--ref", ref, "--hyp", "-", "--no-llm")
+	code, out, _ := vaporator(t, "The API went down.", "--ref", ref, "--hyp", "-", "--no-llm")
 	if code != 0 || !strings.Contains(out, "BLEU 1.000") || !strings.Contains(out, "CIDEr-D N/A") || !strings.HasPrefix(out, "SKIPPED") {
 		t.Errorf("code %d\n%s", code, out)
 	}

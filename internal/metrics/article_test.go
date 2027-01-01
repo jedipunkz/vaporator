@@ -52,7 +52,7 @@ func TestArticleMeans(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer emb.Close()
-		if _, err := emb.Embed(context.Background(), strings.Repeat("障害", 400)); err != ErrTooLong {
+		if _, err := emb.Embed(context.Background(), strings.Repeat("incident ", 600)); err != ErrTooLong {
 			t.Errorf("long text: got %v, want ErrTooLong", err)
 		}
 	}

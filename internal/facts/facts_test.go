@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const pool = `{"target":"決済 API","cause":"プールの枯渇","scope":null,"value":12,"unit":"percent","action":"上限を増やす","recovered":true}`
+const pool = `{"target":"payment API","cause":"pool exhausted","scope":null,"value":12,"unit":"percent","action":"raised the limit","recovered":true}`
 
 func parse(t *testing.T, s string) Facts {
 	t.Helper()
@@ -28,9 +28,9 @@ func TestCompare(t *testing.T) {
 		verdict Verdict
 	}{
 		{"same", "", "", no, 1, Pass},
-		{"width and spaces do not count", "決済 API", "決済ＡＰＩ", no, 1, Pass},
-		{"paraphrase", "プールの枯渇", "接続を使い切った", yes, 1, Pass},
-		{"other cause", "プールの枯渇", "証明書の期限切れ", no, 5.0 / 6, Fail},
+		{"width and spaces do not count", "payment API", "PAYMENT\uff21\uff30\uff29", no, 1, Pass},
+		{"paraphrase", "pool exhausted", "ran out of connections", yes, 1, Pass},
+		{"other cause", "pool exhausted", "certificate expired", no, 5.0 / 6, Fail},
 		{"not recovered", "true", "false", yes, 5.0 / 6, Fail},
 		{"missing", "true", "null", no, 10.0 / 11, Review},
 		{"added", `"scope":null`, `"scope":"all"`, no, 12.0 / 13, Review},
@@ -65,7 +65,7 @@ func TestParseFactsRejects(t *testing.T) {
 		{`"scope":null`, `"scope":null,"x":1`},
 		{`"percent"`, `"%"`},
 		{`null`, `"some"`},
-		{`"決済 API"`, `""`},
+		{`"payment API"`, `""`},
 		{`12`, `"12"`},
 	} {
 		if _, err := ParseFacts([]byte(strings.Replace(pool, r[0], r[1], 1))); err == nil {

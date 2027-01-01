@@ -176,11 +176,10 @@ func Table(w io.Writer, cfg Config, rs []score.Result) error {
 	}
 	if len(rs) > 1 {
 		n := count(rs)
-		fmt.Fprintf(&b, "== 全体 (%d 件) ==\n", len(rs))
+		fmt.Fprintf(&b, "== All %d cases ==\n", len(rs))
 		fmt.Fprintf(&b, "PASS %d  REVIEW %d  FAIL %d  UNKNOWN %d  SKIPPED %d\n\n",
 			n[facts.Pass], n[facts.Review], n[facts.Fail], n[facts.Unknown], n[facts.Skipped])
-		// Japanese characters are two columns wide.
-		b.WriteString("指標         平均  中央値  標準偏差  有効件数\n")
+		fmt.Fprintf(&b, "%-9s  %6s  %6s  %8s  %8s\n", "metric", "mean", "median", "stdev", "scored")
 		for _, c := range columns(rs) {
 			s := stats(c.values)
 			fmt.Fprintf(&b, "%-9s  %6s  %6s  %8s  %8s\n", c.name,

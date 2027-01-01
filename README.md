@@ -1,110 +1,110 @@
 # vaporator
 
-信頼できる文章（正解文）と LLM が生成した文章を比べ、生成文を採点する CLI です。日本語の障害報告を対象にしています。
+A CLI that scores text written by an LLM against text you trust. It is made for incident reports in Japanese.
 
-- 両方の文章から 7 つの事実を LLM で抽出して比べ、PASS / REVIEW / FAIL を判定します。
-- BLEU、ROUGE-L、METEOR、CIDEr-D、SPICE-LLM、BERTScore で文章の近さを測ります。これらは合否に使いません。事実を間違えた文にも高い点が付くためです（[記事](https://jedipunkz.rocks/post/llm-metrics-go/)）。
+- It extracts seven facts from both texts with an LLM, compares them, and answers PASS, REVIEW or FAIL.
+- It measures how close the texts are with BLEU, ROUGE-L, METEOR, CIDEr-D, SPICE-LLM and BERTScore. These scores do not affect the verdict, because they are high even when a fact is wrong ([article in Japanese](https://jedipunkz.rocks/post/llm-metrics-go/)).
 
-## 使い方
+## Usage
 
-Go 1.27 以上が必要です。
+Requires Go 1.27 or later.
 
 ```sh
 go build ./cmd/vaporator
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
-1 件を採点します。`--hyp -` で標準入力から読めます。
+Score one pair of texts. `--hyp -` reads from stdin.
 
 ```sh
 ./vaporator score --ref ref.txt --hyp hyp.txt
 ```
 
-複数件を採点します。
+Score many pairs.
 
 ```sh
 ./vaporator score --input testdata/cases.jsonl
 ```
 
-API key の代わりに Claude Code のログインを使います。
+Use the login of Claude Code instead of an API key.
 
 ```sh
 ./vaporator score --input testdata/cases.jsonl --backend claude-cli --claude-bin /path/to/claude
 ```
 
-文章を外部に送信せずに採点します。事実、判定、SPICE-LLM は出ません。
+Score without sending the texts anywhere. This gives no facts, no verdict and no SPICE-LLM.
 
 ```sh
 ./vaporator score --input testdata/cases.jsonl --no-llm
 ```
 
-`--no-llm` を付けない場合、両方の文章を Claude に送信します。
+Without `--no-llm`, both texts are sent to Claude.
 
-| フラグ | 既定 | 内容 |
+| Flag | Default | Content |
 |---|---|---|
-| `--ref`, `--hyp` | なし | 正解文と生成文のファイル |
-| `--input` | なし | JSONL ファイル。`--ref` / `--hyp` とは同時に使えない |
-| `--format` | `table` | `table` か `json` |
-| `--model` | `claude-opus-5-6` | 抽出と比較に使うモデル |
-| `--backend` | `api` | `api` か `claude-cli` |
-| `--claude-bin` | `claude` | `claude` コマンドのパス |
-| `--bert-dir` | なし | BERTScore 用モデルの場所 |
-| `--corpus` | 入力の正解文 | CIDEr-D の重みを決める正解文の JSONL（`ref` だけを読む） |
-| `--no-llm` | false | LLM を使わない |
+| `--ref`, `--hyp` | none | Files with the trusted and the generated text |
+| `--input` | none | JSON Lines file. Cannot be used with `--ref` or `--hyp` |
+| `--format` | `table` | `table` or `json` |
+| `--model` | `claude-opus-5-6` | Model that extracts and compares facts |
+| `--backend` | `api` | `api` or `claude-cli` |
+| `--claude-bin` | `claude` | Path of the `claude` command |
+| `--bert-dir` | none | Directory of the model for BERTScore |
+| `--corpus` | trusted texts of the input | JSON Lines file whose `ref` texts set the weights of CIDEr-D |
+| `--no-llm` | false | Do not use an LLM |
 
-## 入力
+## Input
 
-JSONL は 1 行 1 件です。
-
-```json
-{"id":"db-pool","ref":"正解文","hyp":"生成文"}
-```
-
-`ref_facts` に 7 項目を書くと、正解文からの抽出を省いてその値を使います。書かれていない項目は `null` にします。
+Each line of the JSON Lines file is one case.
 
 ```json
-{"target":"決済 API","cause":"DB コネクションプールの枯渇","scope":null,"value":12,"unit":"percent","action":"プールの上限を増やした","recovered":true}
+{"id":"db-pool","ref":"trusted text","hyp":"generated text"}
 ```
 
-| 項目 | 値 |
+`ref_facts` gives the seven facts of the trusted text, so that they are not extracted. Write `null` for what the text does not say.
+
+```json
+{"target":"payment API","cause":"DB connection pool exhausted","scope":null,"value":12,"unit":"percent","action":"raised the pool limit","recovered":true}
+```
+
+| Field | Value |
 |---|---|
-| `target`, `cause`, `action` | 文字列 |
+| `target`, `cause`, `action` | String |
 | `scope` | `all`, `partial` |
-| `value` | 数値 |
+| `value` | Number |
 | `unit` | `percent`, `count`, `minute` |
 | `recovered` | `true`, `false` |
 
-## 判定と終了コード
+## Verdicts and exit codes
 
-| 判定 | 条件 | 終了コード |
+| Verdict | Condition | Exit code |
 |---|---|---|
-| PASS | 一致した事実があり、違いがない | 0 |
-| REVIEW | 矛盾はないが、片方の文章にしかない事実がある | 0 |
-| FAIL | 矛盾する事実がある | 1 |
-| UNKNOWN | 抽出や比較に失敗した。または、どちらの文章にも事実がない | 2 |
-| SKIPPED | `--no-llm` を指定した | 0 |
+| PASS | Some facts match and none differ | 0 |
+| REVIEW | No contradiction, but only one of the texts has a certain fact | 0 |
+| FAIL | A fact contradicts the trusted text | 1 |
+| UNKNOWN | Extraction or comparison failed, or neither text has a fact | 2 |
+| SKIPPED | `--no-llm` was given | 0 |
 
-複数件では最も大きい終了コードを返します。入力やフラグの誤りも 2 です。
+With several cases, the highest exit code wins. Invalid input and flags also give 2.
 
-数値、選択肢、真偽値はプログラムで比べます。文字列は、表記をそろえても違う場合だけ、元の文章同士がその項目について矛盾するかどうかを LLM が判定します。
+Numbers, choices and booleans are compared in code. Strings that still differ after normalization go to the LLM, which decides whether the original texts contradict each other on that field.
 
-## 指標
+## Metrics
 
-| 指標 | 範囲 | 注意 |
+| Metric | Range | Notes |
 |---|---|---|
-| FactF1 | 0〜1 | 7 項目の F1。両方とも `null` の項目は数えない |
-| BLEU | 0〜1 | 1 文ごとに計算し、sacrebleu と同じ方法で平滑化する |
-| ROUGE-L | 0〜1 | beta = 1 |
-| METEOR | 0〜1 | 表記と辞書形で対応付ける。同義語は使わない |
-| CIDEr-D | 0〜10 | 異なる正解文が 2 件以上必要。正解文の集合が変わると点も変わる |
-| SPICE-LLM | 0〜1 | 物、属性、関係の組を LLM で抽出する。論文の SPICE とは比べられない |
-| BERTScore | 0〜1 | 512 token 未満の文だけ。無関係な文でも 0.7 前後になる |
+| FactF1 | 0 to 1 | F1 over the seven facts. Fields that are `null` on both sides do not count |
+| BLEU | 0 to 1 | Sentence level, smoothed like sacrebleu |
+| ROUGE-L | 0 to 1 | beta = 1 |
+| METEOR | 0 to 1 | Matches surface and dictionary forms, no synonyms |
+| CIDEr-D | 0 to 10 | Needs two or more different trusted texts. Scores change with the set of trusted texts |
+| SPICE-LLM | 0 to 1 | An LLM extracts objects, attributes and relations. Not comparable with SPICE of the paper |
+| BERTScore | 0 to 1 | Only for texts under 512 tokens. Unrelated texts still get about 0.7 |
 
-計算できない指標は 0 ではなく N/A とし、理由を表示します。
+A metric that cannot be computed is N/A with a reason, not 0.
 
-## BERTScore の準備
+## Setup for BERTScore
 
-モデル（712 MB）をダウンロードし、最初の 9 層を切り出します。
+Download the model (712 MB) and keep its first 9 layers.
 
 ```sh
 pip install onnx
@@ -118,13 +118,13 @@ python scripts/cut_model.py full.onnx model/model.onnx
 ./vaporator score --input testdata/cases.jsonl --bert-dir model
 ```
 
-## テスト
+## Tests
 
-API key は不要です。`VAPORATOR_BERT_DIR` を指定すると BERTScore も確かめます。
+The tests need no API key. Set `VAPORATOR_BERT_DIR` to check BERTScore too.
 
 ```sh
 go test ./...
 VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
 ```
 
-`testdata/cases.jsonl` は架空の障害 6 件です。障害ごとに、言い換えた文（paraphrase）、事実を 1 つ間違えた文（wrong）、事実を 1 つ抜いた文（missing）があります。
+`testdata/cases.jsonl` has six fictional incidents in Japanese, the language that the tool scores. Each has a paraphrase, a text with one wrong fact (`wrong`) and a text with one fact left out (`missing`).
