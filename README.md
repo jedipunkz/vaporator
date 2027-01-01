@@ -2,8 +2,8 @@
 
 A CLI that scores text written by an LLM against text you trust. It is made for incident reports in Japanese.
 
-- It extracts seven facts from both texts with an LLM, compares them, and answers PASS, REVIEW or FAIL.
-- It measures how close the texts are with BLEU, ROUGE-L, METEOR, CIDEr-D, SPICE-LLM and BERTScore. These scores do not affect the verdict, because they are high even when a fact is wrong ([article in Japanese](https://jedipunkz.rocks/post/llm-metrics-go/)).
+- It extracts the facts of both texts with an LLM, compares them, and counts those that match, contradict, are missing or were added. From these it computes precision, recall and F1.
+- It measures how close the texts are with BLEU, ROUGE-L, METEOR, CIDEr-D, SPICE-LLM and BERTScore. These scores do not affect the exit code, because they are high even when a fact is wrong ([article in Japanese](https://jedipunkz.rocks/post/llm-metrics-go/)).
 
 ## Usage
 
@@ -32,7 +32,7 @@ Use the login of Claude Code instead of an API key.
 ./vaporator score --input testdata/cases.jsonl --backend claude-cli --claude-bin /path/to/claude
 ```
 
-Score without sending the texts anywhere. This gives no facts, no verdict and no SPICE-LLM.
+Score without sending the texts anywhere. This gives no facts and no SPICE-LLM.
 
 ```sh
 ./vaporator score --input testdata/cases.jsonl --no-llm
@@ -60,39 +60,55 @@ Each line of the JSON Lines file is one case.
 {"id":"db-pool","ref":"trusted text","hyp":"generated text"}
 ```
 
-`ref_facts` gives the seven facts of the trusted text, so that they are not extracted. Write `null` for what the text does not say.
+`ref_facts` gives the facts of the trusted text, so that they are not extracted. All seven fields are required. Write `null`, or an empty list, for what the text does not say.
 
 ```json
-{"target":"payment API","cause":"DB connection pool exhausted","scope":null,"value":12,"unit":"percent","action":"raised the pool limit","recovered":true}
+{"target":"payment API","cause":"DB connection pool exhausted","scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":"raised the pool limit","recovered":true,"others":["detected by an alert at 14:09"]}
 ```
 
 | Field | Value |
 |---|---|
 | `target`, `cause`, `action` | String |
 | `scope` | `all`, `partial` |
-| `value` | Number |
-| `unit` | `percent`, `count`, `minute` |
+| `values` | List of numbers that give the size of the impact. `of` says what the number counts, `unit` is `percent`, `count` or `minute` |
 | `recovered` | `true`, `false` |
+| `others` | List of strings, one per fact that the other fields cannot hold, such as times, detection, data loss, follow-ups and owners |
 
-## Verdicts and exit codes
+## Facts
 
-| Verdict | Condition | Exit code |
-|---|---|---|
-| PASS | Some facts match and none differ | 0 |
-| REVIEW | No contradiction, but only one of the texts has a certain fact | 0 |
-| FAIL | A fact contradicts the trusted text | 1 |
-| UNKNOWN | Extraction or comparison failed, or neither text has a fact | 2 |
-| SKIPPED | `--no-llm` was given | 0 |
+```
+facts  match 5  contradiction 1  missing 1  added 0
+       precision 0.833  recall 0.714  F1 0.769
+```
 
-With several cases, the highest exit code wins. Invalid input and flags also give 2.
+| Result | Meaning |
+|---|---|
+| match | Both texts say it |
+| contradiction | The texts cannot both be true |
+| missing | Only the trusted text says it |
+| added | Only the generated text says it |
 
-Numbers, choices and booleans are compared in code. Strings that still differ after normalization go to the LLM, which decides whether the original texts contradict each other on that field.
+- Precision is the share of the facts of the generated text that match. Recall is the same for the trusted text.
+- Look at the contradictions first. One contradiction among many matches still gives a high F1.
+- There is no pass or fail. The numbers cover only the facts that were extracted, so they do not prove that the whole text is right.
+
+`scope`, `recovered` and facts that are written the same way in both texts are compared in code. The LLM checks each of the others against the whole other text.
+
+## Exit codes
+
+| Exit code | Condition |
+|---|---|
+| 0 | None of the below, or `--no-llm` was given |
+| 1 | A fact contradicts the trusted text |
+| 2 | Extraction or comparison failed, the trusted text has no facts, or the input or flags are invalid |
+
+With several cases, the highest exit code wins. Missing facts alone give 0.
 
 ## Metrics
 
 | Metric | Range | Notes |
 |---|---|---|
-| FactF1 | 0 to 1 | F1 over the seven facts. Fields that are `null` on both sides do not count |
+| FactF1 | 0 to 1 | F1 of the precision and recall of the facts |
 | BLEU | 0 to 1 | Sentence level, smoothed like sacrebleu |
 | ROUGE-L | 0 to 1 | beta = 1 |
 | METEOR | 0 to 1 | Matches surface and dictionary forms, no synonyms |
@@ -128,3 +144,11 @@ VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
 ```
 
 `testdata/cases.jsonl` has six fictional incidents in Japanese, the language that the tool scores. Each has a paraphrase, a text with one wrong fact (`wrong`) and a text with one fact left out (`missing`).
+
+`testdata/long.jsonl` has one longer report with a timeline and follow-ups, with the same kinds of changes.
+
+To measure how often the facts are compared right, run both files with a real LLM. This uses the login of Claude Code and sends about 60 requests per run.
+
+```sh
+VAPORATOR_EVAL_CLAUDE=$(command -v claude) VAPORATOR_EVAL_RUNS=3 go test -count=1 -run TestAccuracy -v ./internal/facts
+```

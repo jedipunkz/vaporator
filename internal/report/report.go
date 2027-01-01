@@ -64,33 +64,36 @@ func stats(vs []score.Value) Stats {
 	return s
 }
 
-// column is FactF1 or a metric, with its values in the order of the cases.
+// column is a rate of the facts or a metric, with its values in the order of the cases.
 type column struct {
 	name   string
 	values []score.Value
 }
 
 func columns(rs []score.Result) []column {
-	out := make([]column, 1+len(score.Names))
-	out[0].name = "FactF1"
-	for i, n := range score.Names {
-		out[i+1].name = n
+	out := []column{{name: "Precision"}, {name: "Recall"}, {name: "FactF1"}}
+	for _, n := range score.Names {
+		out = append(out, column{name: n})
 	}
 	for _, r := range rs {
-		out[0].values = append(out[0].values, r.FactF1)
-		for i, v := range r.Metrics {
-			out[i+1].values = append(out[i+1].values, v)
+		for i, v := range append([]score.Value{r.Precision, r.Recall, r.FactF1}, r.Metrics[:]...) {
+			out[i].values = append(out[i].values, v)
 		}
 	}
 	return out
 }
 
-func count(rs []score.Result) map[facts.Verdict]int {
-	out := map[facts.Verdict]int{facts.Pass: 0, facts.Review: 0, facts.Fail: 0, facts.Unknown: 0, facts.Skipped: 0}
+// total counts the facts of every case. failed is the number of cases whose
+// facts could not be compared.
+func total(rs []score.Result) (n facts.Counts, failed int) {
+	var all []facts.Comparison
 	for _, r := range rs {
-		out[r.Verdict]++
+		all = append(all, r.Facts...)
+		if r.Facts == nil {
+			failed++
+		}
 	}
-	return out
+	return facts.Count(all), failed
 }
 
 // key turns a metric name into a JSON key, for example ROUGE-L into rouge_l.
@@ -103,40 +106,38 @@ func key(name string) string {
 
 // JSON prints everything.
 func JSON(w io.Writer, cfg Config, rs []score.Result) error {
-	type comparison struct {
-		Ref    any          `json:"ref"`
-		Hyp    any          `json:"hyp"`
-		Result facts.Result `json:"result"`
-	}
 	type result struct {
-		ID      string                 `json:"id,omitempty"`
-		Verdict facts.Verdict          `json:"verdict"`
-		FactF1  score.Value            `json:"fact_f1"`
-		Facts   map[string]comparison  `json:"facts"`
-		Metrics map[string]score.Value `json:"metrics"`
+		ID        string                 `json:"id,omitempty"`
+		Counts    *facts.Counts          `json:"counts"` // null when the facts could not be compared
+		Precision score.Value            `json:"precision"`
+		Recall    score.Value            `json:"recall"`
+		FactF1    score.Value            `json:"fact_f1"`
+		Facts     []facts.Comparison     `json:"facts"`
+		Metrics   map[string]score.Value `json:"metrics"`
 	}
 	out := struct {
 		Config  Config   `json:"config"`
 		Cases   []result `json:"cases"`
 		Summary struct {
-			Verdicts map[facts.Verdict]int `json:"verdicts"`
-			Metrics  map[string]Stats      `json:"metrics"`
+			Counts      facts.Counts     `json:"counts"`
+			NotCompared int              `json:"not_compared"`
+			Metrics     map[string]Stats `json:"metrics"`
 		} `json:"summary"`
 	}{Config: cfg}
 	for _, r := range rs {
-		c := result{ID: r.ID, Verdict: r.Verdict, FactF1: r.FactF1, Metrics: map[string]score.Value{}}
-		if r.Facts != nil {
-			c.Facts = map[string]comparison{}
+		c := result{
+			ID: r.ID, Precision: r.Precision, Recall: r.Recall, FactF1: r.FactF1,
+			Facts: r.Facts, Metrics: map[string]score.Value{},
 		}
-		for _, f := range r.Facts {
-			c.Facts[f.Field] = comparison{f.Ref, f.Hyp, f.Result}
+		if r.Facts != nil {
+			c.Counts = new(facts.Count(r.Facts))
 		}
 		for i, v := range r.Metrics {
 			c.Metrics[key(score.Names[i])] = v
 		}
 		out.Cases = append(out.Cases, c)
 	}
-	out.Summary.Verdicts = count(rs)
+	out.Summary.Counts, out.Summary.NotCompared = total(rs)
 	out.Summary.Metrics = map[string]Stats{}
 	for _, c := range columns(rs) {
 		out.Summary.Metrics[key(c.name)] = stats(c.values)
@@ -147,16 +148,22 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 	return e.Encode(out)
 }
 
-// Table prints the verdict and the facts that differ first, then the metrics.
+// Table prints the facts first, with those that differ, and then the metrics.
 func Table(w io.Writer, cfg Config, rs []score.Result) error {
 	var b strings.Builder
 	for _, r := range rs {
 		if r.ID != "" {
-			fmt.Fprintf(&b, "[%s] ", r.ID)
+			fmt.Fprintf(&b, "[%s]\n", r.ID)
 		}
-		fmt.Fprintf(&b, "%s  FactF1 %s\n", r.Verdict, number(r.FactF1.Score))
+		if r.Facts == nil {
+			fmt.Fprintf(&b, "facts  N/A: %s\n", oneLine(r.FactF1.Reason))
+		} else {
+			fmt.Fprintf(&b, "facts  %s\n", countLine(facts.Count(r.Facts)))
+			fmt.Fprintf(&b, "       precision %s  recall %s  F1 %s\n",
+				number(r.Precision.Score), number(r.Recall.Score), number(r.FactF1.Score))
+		}
 		for _, f := range r.Facts {
-			if f.Result != facts.Match && f.Result != facts.BothNull {
+			if f.Result != facts.Match {
 				fmt.Fprintf(&b, "  %-9s  %-13s  ref=%s  hyp=%s\n", f.Field, f.Result, text(f.Ref), text(f.Hyp))
 			}
 		}
@@ -164,9 +171,6 @@ func Table(w io.Writer, cfg Config, rs []score.Result) error {
 			fmt.Fprintf(&b, "  %s %s", score.Names[i], number(v.Score))
 		}
 		b.WriteString("\n")
-		if r.FactF1.Score == nil {
-			fmt.Fprintf(&b, "  N/A FactF1: %s\n", oneLine(r.FactF1.Reason))
-		}
 		for i, v := range r.Metrics {
 			if v.Score == nil {
 				fmt.Fprintf(&b, "  N/A %s: %s\n", score.Names[i], oneLine(v.Reason))
@@ -175,10 +179,9 @@ func Table(w io.Writer, cfg Config, rs []score.Result) error {
 		b.WriteString("\n")
 	}
 	if len(rs) > 1 {
-		n := count(rs)
+		n, failed := total(rs)
 		fmt.Fprintf(&b, "== All %d cases ==\n", len(rs))
-		fmt.Fprintf(&b, "PASS %d  REVIEW %d  FAIL %d  UNKNOWN %d  SKIPPED %d\n\n",
-			n[facts.Pass], n[facts.Review], n[facts.Fail], n[facts.Unknown], n[facts.Skipped])
+		fmt.Fprintf(&b, "facts  %s  (not compared: %d cases)\n\n", countLine(n), failed)
 		fmt.Fprintf(&b, "%-9s  %6s  %6s  %8s  %8s\n", "metric", "mean", "median", "stdev", "scored")
 		for _, c := range columns(rs) {
 			s := stats(c.values)
@@ -193,6 +196,10 @@ func Table(w io.Writer, cfg Config, rs []score.Result) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func countLine(n facts.Counts) string {
+	return fmt.Sprintf("match %d  contradiction %d  missing %d  added %d", n.Match, n.Contradiction, n.Missing, n.Added)
 }
 
 func number(v *float64) string {

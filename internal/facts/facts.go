@@ -1,5 +1,5 @@
-// Package facts extracts seven facts from incident reports with an LLM and
-// compares those of a trusted text with those of a generated one.
+// Package facts extracts facts from incident reports with an LLM and compares
+// those of a trusted text with those of a generated one.
 package facts
 
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -15,17 +16,29 @@ import (
 
 // Facts is what a report says. nil means that the report does not say.
 type Facts struct {
-	Target    *string  `json:"target"`
-	Cause     *string  `json:"cause"`
-	Scope     *string  `json:"scope"` // all or partial
-	Value     *float64 `json:"value"`
-	Unit      *string  `json:"unit"` // percent, count or minute
-	Action    *string  `json:"action"`
-	Recovered *bool    `json:"recovered"`
+	Target    *string    `json:"target"`
+	Cause     *string    `json:"cause"`
+	Scope     *string    `json:"scope"` // all or partial
+	Values    []Quantity `json:"values"`
+	Action    *string    `json:"action"`
+	Recovered *bool      `json:"recovered"`
+	Others    []string   `json:"others"` // what the other fields cannot hold
+}
+
+// Quantity is a number with what it counts, because two reports can use the
+// same number for different things.
+type Quantity struct {
+	Of    string  `json:"of"`
+	Value float64 `json:"value"`
+	Unit  string  `json:"unit"` // percent, count or minute
+}
+
+func (q Quantity) String() string {
+	return q.Of + " " + strconv.FormatFloat(q.Value, 'f', -1, 64) + " " + q.Unit
 }
 
 // Fields is the order of the results that Compare returns.
-var Fields = [...]string{"target", "cause", "scope", "value", "unit", "action", "recovered"}
+var Fields = [...]string{"target", "cause", "scope", "values", "action", "recovered", "others"}
 
 var (
 	scopes = []string{"all", "partial"}
@@ -59,8 +72,18 @@ func (f *Facts) check() error {
 	if f.Scope != nil && !slices.Contains(scopes, *f.Scope) {
 		return fmt.Errorf("scope is %q, want one of %v or null", *f.Scope, scopes)
 	}
-	if f.Unit != nil && !slices.Contains(units, *f.Unit) {
-		return fmt.Errorf("unit is %q, want one of %v or null", *f.Unit, units)
+	for _, q := range f.Values {
+		if !slices.Contains(units, q.Unit) {
+			return fmt.Errorf("unit is %q, want one of %v", q.Unit, units)
+		}
+		if strings.TrimSpace(q.Of) == "" {
+			return errors.New("a value does not say what it counts")
+		}
+	}
+	for _, s := range f.Others {
+		if strings.TrimSpace(s) == "" {
+			return errors.New("an item of others is empty")
+		}
 	}
 	for _, s := range []*string{f.Target, f.Cause, f.Action} {
 		if s != nil && strings.TrimSpace(*s) == "" {
@@ -70,65 +93,23 @@ func (f *Facts) check() error {
 	return nil
 }
 
-// Result is the outcome of comparing one field.
+// Result is the outcome of comparing one fact.
 type Result string
 
 const (
-	BothNull      Result = "both_null"
 	Match         Result = "match"
-	Contradiction Result = "contradiction" // both have a value, but they differ
-	Missing       Result = "missing"       // only the reference has a value
-	Added         Result = "added"         // only the generated text has a value
+	Contradiction Result = "contradiction"
+	Missing       Result = "missing" // only the reference says it
+	Added         Result = "added"   // only the generated text says it
 )
 
-// Comparison is the result of one field with the values that led to it.
+// Comparison is the result of one fact. Ref or Hyp is nil when the fact was
+// extracted from the other text only, which can also happen to a match.
 type Comparison struct {
 	Field  string `json:"field"`
 	Ref    any    `json:"ref"`
 	Hyp    any    `json:"hyp"`
 	Result Result `json:"result"`
-}
-
-// compare compares every field. same decides whether two free texts that are
-// written differently mean the same.
-func compare(ref, hyp Facts, same func(field string) bool) []Comparison {
-	text := func(field string) func(a, b string) bool {
-		return func(a, b string) bool { return normalize(a) == normalize(b) || same(field) }
-	}
-	return []Comparison{
-		one("target", ref.Target, hyp.Target, text("target")),
-		one("cause", ref.Cause, hyp.Cause, text("cause")),
-		one("scope", ref.Scope, hyp.Scope, equal),
-		one("value", ref.Value, hyp.Value, equal),
-		one("unit", ref.Unit, hyp.Unit, equal),
-		one("action", ref.Action, hyp.Action, text("action")),
-		one("recovered", ref.Recovered, hyp.Recovered, equal),
-	}
-}
-
-func equal[T comparable](a, b T) bool { return a == b }
-
-func one[T any](field string, ref, hyp *T, eq func(a, b T) bool) Comparison {
-	c := Comparison{Field: field}
-	if ref != nil {
-		c.Ref = *ref
-	}
-	if hyp != nil {
-		c.Hyp = *hyp
-	}
-	switch {
-	case ref == nil && hyp == nil:
-		c.Result = BothNull
-	case ref == nil:
-		c.Result = Added
-	case hyp == nil:
-		c.Result = Missing
-	case eq(*ref, *hyp):
-		c.Result = Match
-	default:
-		c.Result = Contradiction
-	}
-	return c
 }
 
 // normalize removes differences in width, case, spaces and punctuation.
@@ -141,54 +122,61 @@ func normalize(s string) string {
 	}, norm.NFKC.String(s))
 }
 
-// F1 is the FactF1 of a comparison. ok is false when neither text has a fact.
-func F1(cs []Comparison) (f1 float64, ok bool) {
-	var tp, fp, fn int
-	for _, c := range cs {
-		switch c.Result {
-		case Match:
-			tp++
-		case Contradiction: // a wrong value is also a missing right value
-			fp++
-			fn++
-		case Missing:
-			fn++
-		case Added:
-			fp++
-		}
-	}
-	if tp+fp+fn == 0 {
-		return 0, false
-	}
-	return 2 * float64(tp) / float64(2*tp+fp+fn), true
+// Counts is the number of facts with each result. They are shown next to the
+// rates, because one contradiction among many matches still gives a high F1.
+type Counts struct {
+	Match         int `json:"match"`
+	Contradiction int `json:"contradiction"`
+	Missing       int `json:"missing"`
+	Added         int `json:"added"`
 }
 
-// Verdict is the answer to "are the facts right?".
-type Verdict string
-
-const (
-	Pass    Verdict = "PASS"
-	Review  Verdict = "REVIEW"  // a fact is on one side only
-	Fail    Verdict = "FAIL"    // a fact contradicts the reference
-	Unknown Verdict = "UNKNOWN" // the facts could not be compared
-	Skipped Verdict = "SKIPPED" // the user turned the LLM off
-)
-
-// Judge does not use F1, because one wrong fact among six right ones still
-// gives a high F1.
-func Judge(cs []Comparison) Verdict {
-	v := Unknown // stays when no text has a fact: nothing was verified
+func Count(cs []Comparison) Counts {
+	var n Counts
 	for _, c := range cs {
 		switch c.Result {
-		case Contradiction:
-			return Fail
-		case Missing, Added:
-			v = Review
 		case Match:
-			if v == Unknown {
-				v = Pass
+			n.Match++
+		case Contradiction:
+			n.Contradiction++
+		case Missing:
+			n.Missing++
+		case Added:
+			n.Added++
+		}
+	}
+	return n
+}
+
+// Rates says how many facts of each text the other one confirms. A rate is nil
+// when its text has no facts.
+func Rates(cs []Comparison) (precision, recall, f1 *float64) {
+	var refs, hyps, refMatches, hypMatches float64
+	for _, c := range cs {
+		if c.Ref != nil {
+			refs++
+			if c.Result == Match {
+				refMatches++
+			}
+		}
+		if c.Hyp != nil {
+			hyps++
+			if c.Result == Match {
+				hypMatches++
 			}
 		}
 	}
-	return v
+	if hyps > 0 {
+		precision = new(hypMatches / hyps)
+	}
+	if refs > 0 {
+		recall = new(refMatches / refs)
+	}
+	if precision != nil && recall != nil {
+		f1 = new(0.0)
+		if sum := *precision + *recall; sum > 0 {
+			*f1 = 2 * *precision * *recall / sum
+		}
+	}
+	return precision, recall, f1
 }

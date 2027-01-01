@@ -25,10 +25,10 @@ func TestStats(t *testing.T) {
 
 func TestTableEscapesControlCharacters(t *testing.T) {
 	var b strings.Builder
-	r := score.Result{Verdict: facts.Fail, FactF1: score.Value{Reason: "a\x1b[2J"}, Facts: []facts.Comparison{
+	r := score.Result{ID: "a", Facts: []facts.Comparison{
 		{Field: "cause", Ref: "x", Hyp: "\x1b[31m", Result: facts.Contradiction},
 	}}
-	if err := Table(&b, Config{Backend: "none"}, []score.Result{r}); err != nil {
+	if err := Table(&b, Config{Backend: "none"}, []score.Result{r, {FactF1: score.Value{Reason: "a\x1b[2J"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(b.String(), "\x1b") {

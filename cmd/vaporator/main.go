@@ -22,7 +22,7 @@ import (
 
 // Exit codes. With several cases, the highest one wins.
 const (
-	exitOK    = 0 // no fact contradicts the trusted text, or --no-llm
+	exitOK    = 0 // neither of the below, or --no-llm
 	exitFail  = 1 // a fact contradicts the trusted text
 	exitError = 2 // an error, or the facts of a case could not be compared
 )
@@ -67,7 +67,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.backend, "backend", "api", "api or claude-cli")
 	fs.StringVar(&o.claudeBin, "claude-bin", "claude", "`path` of the claude command, with --backend claude-cli")
 	fs.StringVar(&o.bertDir, "bert-dir", "", "`directory` of the ONNX model for BERTScore")
-	fs.BoolVar(&o.noLLM, "no-llm", false, "send nothing to an LLM: no facts, no verdict and no SPICE-LLM")
+	fs.BoolVar(&o.noLLM, "no-llm", false, "send nothing to an LLM: no facts and no SPICE-LLM")
 	if len(args) == 0 || args[0] != "score" {
 		fs.Usage()
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
@@ -184,17 +184,20 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	if err := write(stdout, cfg, results); err != nil {
 		return 0, err
 	}
+	if o.noLLM {
+		return exitOK, nil
+	}
 	return exitCode(results), nil
 }
 
 func exitCode(rs []score.Result) int {
 	code := exitOK
 	for _, r := range rs {
-		switch r.Verdict {
-		case facts.Fail:
-			code = max(code, exitFail)
-		case facts.Unknown:
+		switch {
+		case r.Recall.Score == nil: // nothing was checked
 			code = max(code, exitError)
+		case facts.Count(r.Facts).Contradiction > 0:
+			code = max(code, exitFail)
 		}
 	}
 	return code

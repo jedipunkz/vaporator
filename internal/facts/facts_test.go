@@ -1,12 +1,17 @@
 package facts
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/jedipunkz/vaporator/internal/llm"
 )
 
-const pool = `{"target":"payment API","cause":"pool exhausted","scope":null,"value":12,"unit":"percent","action":"raised the limit","recovered":true}`
+const pool = `{"target":"payment API","cause":"pool exhausted","scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":"raised the limit","recovered":true,"others":["detected at 14:09"]}`
 
 func parse(t *testing.T, s string) Facts {
 	t.Helper()
@@ -17,44 +22,95 @@ func parse(t *testing.T, s string) Facts {
 	return *f
 }
 
+// answer is an LLM that always gives the same judgments. An empty one fails
+// the test when it is asked.
+type answer struct {
+	t    *testing.T
+	json string
+}
+
+func (a answer) Version() string { return "" }
+
+func (a answer) Generate(context.Context, llm.Request) (json.RawMessage, llm.Usage, error) {
+	if a.json == "" {
+		a.t.Error("the LLM was asked")
+	}
+	return json.RawMessage(`{"judgments":[` + a.json + `]}`), llm.Usage{}, nil
+}
+
 func TestCompare(t *testing.T) {
-	no := func(string) bool { return false }
-	yes := func(string) bool { return true }
+	const paired = `{"id":"r1","result":"RESULT","counterpart":"h1"},{"id":"h1","result":"RESULT","counterpart":"r1"}`
 	for _, tt := range []struct {
-		name    string
-		old, by string
-		same    func(string) bool
-		f1      float64
-		verdict Verdict
+		name              string
+		old, by           string
+		judgments         string
+		want              Counts
+		precision, recall float64
 	}{
-		{"same", "", "", no, 1, Pass},
-		{"width and spaces do not count", "payment API", "PAYMENT\uff21\uff30\uff29", no, 1, Pass},
-		{"paraphrase", "pool exhausted", "ran out of connections", yes, 1, Pass},
-		{"other cause", "pool exhausted", "certificate expired", no, 5.0 / 6, Fail},
-		{"not recovered", "true", "false", yes, 5.0 / 6, Fail},
-		{"missing", "true", "null", no, 10.0 / 11, Review},
-		{"added", `"scope":null`, `"scope":"all"`, no, 12.0 / 13, Review},
-		{"contradiction wins over missing", `12,"unit":"percent"`, `50,"unit":null`, no, 8.0 / 11, Fail},
+		{"same", "", "", "", Counts{Match: 6}, 1, 1},
+		{"width and spaces do not count", "payment API", "PAYMENT\uff21\uff30\uff29", "", Counts{Match: 6}, 1, 1},
+		{"not recovered", "true", "false", "", Counts{Match: 5, Contradiction: 1}, 5.0 / 6, 5.0 / 6},
+		{"no word on recovery", "true", "null", "", Counts{Match: 5, Missing: 1}, 1, 5.0 / 6},
+		{"scope added", `"scope":null`, `"scope":"all"`, "", Counts{Match: 6, Added: 1}, 6.0 / 7, 1},
+		{"paraphrase", "payment API", "API for payments", strings.ReplaceAll(paired, "RESULT", "match"), Counts{Match: 6}, 1, 1},
+		{"other target", "payment API", "login API", strings.ReplaceAll(paired, "RESULT", "contradiction"), Counts{Match: 5, Contradiction: 1}, 5.0 / 6, 5.0 / 6},
+		{
+			"same number of another thing", "error rate", "affected users",
+			`{"id":"r3","result":"absent","counterpart":""},{"id":"h3","result":"absent","counterpart":""}`,
+			Counts{Match: 5, Missing: 1, Added: 1}, 5.0 / 6, 5.0 / 6,
+		},
+		{
+			"extracted from one text only, but both say it", `,"others":["detected at 14:09"]`, `,"others":[]`,
+			`{"id":"r5","result":"match","counterpart":""}`, Counts{Match: 6}, 1, 1,
+		},
+		{
+			"a contradiction stays when the sides disagree", "payment API", "login API",
+			`{"id":"r1","result":"match","counterpart":"h1"},{"id":"h1","result":"contradiction","counterpart":"r1"}`,
+			Counts{Match: 6, Contradiction: 1}, 5.0 / 6, 1,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cs := compare(parse(t, pool), parse(t, strings.Replace(pool, tt.old, tt.by, 1)), tt.same)
-			if f1, ok := F1(cs); !ok || math.Abs(f1-tt.f1) > 1e-9 {
-				t.Errorf("F1 = %v %v, want %v", f1, ok, tt.f1)
+			c := llm.NewClient(answer{t, tt.judgments}, 1)
+			cs, err := Compare(t.Context(), c, "", "", parse(t, pool), parse(t, strings.Replace(pool, tt.old, tt.by, 1)))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if v := Judge(cs); v != tt.verdict {
-				t.Errorf("verdict = %s, want %s", v, tt.verdict)
+			if got := Count(cs); got != tt.want {
+				t.Errorf("counts = %+v, want %+v", got, tt.want)
+			}
+			p, r, _ := Rates(cs)
+			if math.Abs(*p-tt.precision) > 1e-9 || math.Abs(*r-tt.recall) > 1e-9 {
+				t.Errorf("precision %v, recall %v, want %v, %v", *p, *r, tt.precision, tt.recall)
 			}
 		})
 	}
 }
 
-func TestNoFactsIsNotAPass(t *testing.T) {
-	cs := compare(Facts{}, Facts{}, nil)
-	if _, ok := F1(cs); ok {
-		t.Error("F1 of nothing is ok")
+func TestCompareRejectsBadJudgments(t *testing.T) {
+	r1 := `{"id":"r1","result":"match","counterpart":""}`
+	for _, judgments := range []string{r1, r1 + "," + r1, r1 + `,{"id":"h9","result":"match","counterpart":""}`, r1 + `,{"id":"h1","result":"unsure","counterpart":""}`} {
+		c := llm.NewClient(answer{t, judgments}, 1)
+		_, err := Compare(t.Context(), c, "", "", parse(t, pool), parse(t, strings.Replace(pool, "payment", "login", 1)))
+		if _, ok := errors.AsType[*llm.SchemaError](err); !ok {
+			t.Errorf("%s: got %v, want a SchemaError", judgments, err)
+		}
 	}
-	if v := Judge(cs); v != Unknown {
-		t.Errorf("verdict = %s", v)
+}
+
+func TestRates(t *testing.T) {
+	if p, r, f1 := Rates(nil); p != nil || r != nil || f1 != nil {
+		t.Error("no facts have a rate")
+	}
+	p, r, f1 := Rates([]Comparison{{Hyp: "x", Result: Added}})
+	if *p != 0 || r != nil || f1 != nil {
+		t.Error("a reference without facts has a recall")
+	}
+	_, _, f1 = Rates([]Comparison{
+		{Ref: "a", Hyp: "a", Result: Match}, {Ref: "b", Hyp: "b", Result: Match},
+		{Ref: "c", Result: Missing}, {Ref: "d", Result: Missing},
+	})
+	if math.Abs(*f1-2.0/3) > 1e-9 { // precision 1, recall 0.5
+		t.Errorf("F1 = %v", *f1)
 	}
 }
 
@@ -64,9 +120,12 @@ func TestParseFactsRejects(t *testing.T) {
 		{`"scope"`, `"scopes"`},
 		{`"scope":null`, `"scope":null,"x":1`},
 		{`"percent"`, `"%"`},
+		{`"error rate"`, `""`},
 		{`null`, `"some"`},
 		{`"payment API"`, `""`},
+		{`"detected at 14:09"`, `" "`},
 		{`12`, `"12"`},
+		{`"of"`, `"off"`},
 	} {
 		if _, err := ParseFacts([]byte(strings.Replace(pool, r[0], r[1], 1))); err == nil {
 			t.Errorf("%s -> %s: no error", r[0], r[1])

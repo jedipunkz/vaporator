@@ -34,46 +34,49 @@ func TestAccuracy(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := llm.NewClient(b, 8)
+	t.Cleanup(func() { t.Logf("usage %+v", client.Usage()) })
 	for _, file := range []string{"cases.jsonl", "long.jsonl"} {
-		cases, err := input.Cases("../../testdata/"+file, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := make([][]string, len(cases)) // case, run
-		var wg sync.WaitGroup
-		for i := range got {
-			got[i] = make([]string, runs)
-		}
-		for run := range runs {
-			refs := map[string]func() (*facts.Facts, error){}
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			cases, err := input.Cases("../../testdata/"+file, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([][]string, len(cases)) // case, run
+			var wg sync.WaitGroup
+			for i := range got {
+				got[i] = make([]string, runs)
+			}
+			for run := range runs {
+				refs := map[string]func() (*facts.Facts, error){}
+				for i, c := range cases {
+					if refs[c.Ref] == nil {
+						refs[c.Ref] = sync.OnceValues(func() (*facts.Facts, error) { return facts.Extract(ctx, client, c.Ref) })
+					}
+					ref := refs[c.Ref]
+					wg.Go(func() { got[i][run] = kind(ctx, client, c, ref) })
+				}
+			}
+			wg.Wait()
+			right, unstable := 0, 0
 			for i, c := range cases {
-				if refs[c.Ref] == nil {
-					refs[c.Ref] = sync.OnceValues(func() (*facts.Facts, error) { return facts.Extract(ctx, client, c.Ref) })
+				_, want, _ := strings.Cut(c.ID, "/")
+				want, _, _ = strings.Cut(want, "-")
+				same := true
+				for _, g := range got[i] {
+					if g == want {
+						right++
+					}
+					same = same && g == got[i][0]
 				}
-				ref := refs[c.Ref]
-				wg.Go(func() { got[i][run] = kind(ctx, client, c, ref) })
-			}
-		}
-		wg.Wait()
-		right, unstable := 0, 0
-		for i, c := range cases {
-			_, want, _ := strings.Cut(c.ID, "/")
-			want, _, _ = strings.Cut(want, "-")
-			same := true
-			for _, g := range got[i] {
-				if g == want {
-					right++
+				if !same {
+					unstable++
 				}
-				same = same && g == got[i][0]
+				t.Logf("%-28s %v", c.ID, got[i])
 			}
-			if !same {
-				unstable++
-			}
-			t.Logf("%-28s %v", c.ID, got[i])
-		}
-		t.Logf("%s: %d of %d right, %d of %d cases changed between runs", file, right, len(cases)*runs, unstable, len(cases))
+			t.Logf("%s: %d of %d right, %d of %d cases changed between runs", file, right, len(cases)*runs, unstable, len(cases))
+		})
 	}
-	t.Logf("usage %+v", client.Usage())
 }
 
 // kind names the worst difference in the words of the ids.

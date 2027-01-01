@@ -30,11 +30,12 @@ var Names = [...]string{"BLEU", "ROUGE-L", "METEOR", "CIDEr-D", "SPICE-LLM", "BE
 
 // Result has everything that is known about one case.
 type Result struct {
-	ID      string
-	Verdict facts.Verdict
-	FactF1  Value
-	Facts   []facts.Comparison // nil when the facts could not be compared
-	Metrics [len(Names)]Value
+	ID        string
+	Facts     []facts.Comparison // nil when the facts could not be compared
+	Precision Value
+	Recall    Value
+	FactF1    Value
+	Metrics   [len(Names)]Value
 }
 
 // Scorer holds what the metrics need. LLM and Embedder can be nil, which turns
@@ -118,11 +119,13 @@ func (r *run) score(ctx context.Context, c input.Case) Result {
 const noLLM = "turned off by --no-llm"
 
 func (r *run) compareFacts(ctx context.Context, c input.Case, res *Result) {
+	fail := func(reason string) {
+		res.Precision, res.Recall, res.FactF1 = none(reason, 1), none(reason, 1), none(reason, 1)
+	}
 	if r.LLM == nil {
-		res.Verdict, res.FactF1 = facts.Skipped, none(noLLM, 1)
+		fail(noLLM)
 		return
 	}
-	fail := func(err error) { res.Verdict, res.FactF1 = facts.Unknown, none(err.Error(), 1) }
 	extract := func(text string) (*facts.Facts, error) {
 		return r.facts.get(text, func() (*facts.Facts, error) { return facts.Extract(ctx, r.LLM, text) })
 	}
@@ -135,20 +138,25 @@ func (r *run) compareFacts(ctx context.Context, c input.Case, res *Result) {
 		},
 		func() (*facts.Facts, error) { return extract(c.Hyp) })
 	if err != nil {
-		fail(err)
+		fail(err.Error())
 		return
 	}
 	cs, err := facts.Compare(ctx, r.LLM, c.Ref, c.Hyp, *ref, *hyp)
 	if err != nil {
-		fail(err)
+		fail(err.Error())
 		return
 	}
-	res.Facts, res.Verdict = cs, facts.Judge(cs)
-	if f1, ok := facts.F1(cs); ok {
-		res.FactF1 = some(f1, 1)
-	} else {
-		res.FactF1 = none("no facts in either text", 1)
+	res.Facts = cs
+	rate := func(v *float64, reason string) Value {
+		if v == nil {
+			return none(reason, 1)
+		}
+		return some(*v, 1)
 	}
+	precision, recall, f1 := facts.Rates(cs)
+	res.Precision = rate(precision, "no facts in the generated text")
+	res.Recall = rate(recall, "no facts in the trusted text")
+	res.FactF1 = rate(f1, "one of the texts has no facts")
 }
 
 func (r *run) spice(ctx context.Context, c input.Case) Value {
