@@ -10,14 +10,15 @@ import (
 )
 
 // A stand-in for the claude command. It tells the three kinds of request apart
-// by their schema, and "still" in the text means not recovered.
+// by their schema, and "still" in the text means not recovered, and
+// "silent" that the text does not say.
 const fakeClaude = `#!/bin/sh
 [ "$1" = --version ] && { echo fake; exit; }
 echo x >> "$FAKE_LOG"
 text=$(cat)
-r=true; case "$text" in *still*) r=false;; *crash*) exit 1;; esac
+r=true; case "$text" in *still*) r=false;; *silent*) r=null;; *crash*) exit 1;; esac
 case "$*" in
-*recovered*) o='{"target":"API","cause":null,"scope":null,"value":12,"unit":"percent","action":null,"recovered":'$r'}';;
+*recovered*) o='{"target":"API","cause":null,"scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":null,"recovered":'$r',"others":[]}';;
 *relations*) o='{"objects":["API"],"attributes":[],"relations":[]}';;
 esac
 echo '{"subtype":"success","structured_output":'$o'}'
@@ -39,35 +40,39 @@ func TestScore(t *testing.T) {
 	}
 	good := `{"id":"good","ref":"The API recovered.","hyp":"The API works again."}`
 	bad := `{"id":"bad","ref":"The API recovered.","hyp":"The API is still down."}`
+	silent := `{"id":"silent","ref":"The API recovered.","hyp":"The API failed, silent."}`
 	broken := `{"id":"broken","ref":"The DB failed.","hyp":"crash"}`
 	for _, tt := range []struct {
-		name, in string
-		code     int
-		calls    int
+		name, in  string
+		minRecall string
+		code      int
+		calls     int
 	}{
-		{"pass", good, 0, 4},
-		{"fail", good + "\n" + bad, 1, 6}, // the reference is the same, so it is sent once
-		{"error wins", broken + "\n" + bad, 2, 8},
+		{"all facts match", good, "1", 0, 4},
+		{"contradiction", good + "\n" + bad, "0", 1, 6}, // the reference is the same, so it is sent once
+		{"missing fact", silent, "0.6", 0, 4},           // recall is 2/3
+		{"recall too low", silent, "0.7", 1, 4},
+		{"error wins", broken + "\n" + bad, "0", 2, 8},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Remove(log)
-			code, out, errOut := vaporator(t, tt.in, "--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json")
+			code, out, errOut := vaporator(t, tt.in, "--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json", "--min-recall", tt.minRecall)
 			if code != tt.code {
 				t.Errorf("exit code %d, want %d\n%s%s", code, tt.code, out, errOut)
 			}
 			var v struct {
 				Config struct{ Backend, Model string }
 				Cases  []struct {
-					Verdict string
-					Facts   map[string]any
+					Counts  struct{ Match int }
+					Facts   []any
 					Metrics map[string]any
 				}
 			}
 			if err := json.Unmarshal([]byte(out), &v); err != nil {
 				t.Fatal(err)
 			}
-			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != 7 || len(c.Metrics) != 6 {
-				t.Errorf("%d facts and %d metrics", len(c.Facts), len(c.Metrics))
+			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != 3 || c.Counts.Match < 2 || len(c.Metrics) != 6 {
+				t.Errorf("%d facts, %d matches and %d metrics", len(c.Facts), c.Counts.Match, len(c.Metrics))
 			}
 			b, _ := os.ReadFile(log)
 			if n := strings.Count(string(b), "x"); n != tt.calls {
@@ -83,7 +88,7 @@ func TestNoLLMOnePair(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ := vaporator(t, "The API went down.", "--ref", ref, "--hyp", "-", "--no-llm")
-	if code != 0 || !strings.Contains(out, "BLEU 1.000") || !strings.Contains(out, "CIDEr-D N/A") || !strings.HasPrefix(out, "SKIPPED") {
+	if code != 0 || !strings.Contains(out, "BLEU 1.000") || !strings.Contains(out, "CIDEr-D N/A") || !strings.HasPrefix(out, "facts  N/A: turned off by --no-llm") {
 		t.Errorf("code %d\n%s", code, out)
 	}
 }
@@ -116,6 +121,9 @@ func TestBadFlags(t *testing.T) {
 		{"--ref", "-", "--hyp", "-"},
 		{"--input", "a", "--claude-bin", "b"},
 		{"--input", "a", "--no-llm", "--model", "b"},
+		{"--input", "a", "--no-llm", "--min-recall", "0.5"},
+		{"--input", "a", "--min-recall", "1.1"},
+		{"--input", "a", "--min-recall", "NaN"},
 		{"--input", "a", "--format", "xml"},
 		{"--input", "a", "b"},
 	} {
