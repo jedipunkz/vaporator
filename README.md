@@ -113,7 +113,7 @@ With several cases, the highest exit code wins. Missing facts alone give 0 unles
 | BLEU | 0 to 1 | Sentence level, smoothed like sacrebleu |
 | ROUGE-L | 0 to 1 | beta = 1 |
 | METEOR | 0 to 1 | Matches surface and dictionary forms, no synonyms |
-| CIDEr-D | 0 to 10 | Needs two or more different trusted texts. Scores change with the set of trusted texts |
+| CIDEr-D | 0 to 10 | Needs two or more different trusted texts. Scores change with the set of trusted texts. Only for short texts: a difference of 20 words in length already brings the score close to 0 |
 | SPICE-LLM | 0 to 1 | An LLM extracts objects, attributes and relations. Not comparable with SPICE of the paper |
 | BERTScore | 0 to 1 | Only for texts under 512 tokens. Unrelated texts still get about 0.7 |
 
