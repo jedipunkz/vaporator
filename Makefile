@@ -1,4 +1,4 @@
-.PHONY: all build test vet clean
+.PHONY: all build test vet clean model
 
 all: vet test build
 
@@ -13,3 +13,9 @@ vet:
 
 clean:
 	rm -f vaporator
+
+# The model for BERTScore.
+model: model/model.onnx
+
+model/model.onnx:
+	go run ./scripts/bertmodel model
