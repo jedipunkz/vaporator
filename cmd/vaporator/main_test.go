@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A stand-in for the claude command. It tells the three kinds of request apart
+// by their schema, and "未復旧" in the text means not recovered.
+const fakeClaude = `#!/bin/sh
+[ "$1" = --version ] && { echo fake; exit; }
+echo x >> "$FAKE_LOG"
+text=$(cat)
+r=true; case "$text" in *未復旧*) r=false;; *拒否*) exit 1;; esac
+case "$*" in
+*recovered*) o='{"target":"API","cause":null,"scope":null,"value":12,"unit":"percent","action":null,"recovered":'$r'}';;
+*relations*) o='{"objects":["API"],"attributes":[],"relations":[]}';;
+esac
+echo '{"subtype":"success","structured_output":'$o'}'
+`
+
+func vaporator(t *testing.T, stdin string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errOut strings.Builder
+	code = run(context.Background(), append([]string{"score"}, args...), strings.NewReader(stdin), &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestScore(t *testing.T) {
+	dir := t.TempDir()
+	log, bin := filepath.Join(dir, "log"), filepath.Join(dir, "claude")
+	t.Setenv("FAKE_LOG", log)
+	if err := os.WriteFile(bin, []byte(fakeClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := `{"id":"good","ref":"API の障害は復旧した。","hyp":"API の障害が直った。"}`
+	bad := `{"id":"bad","ref":"API の障害は復旧した。","hyp":"API の障害は未復旧。"}`
+	broken := `{"id":"broken","ref":"DB の障害。","hyp":"拒否"}`
+	for _, tt := range []struct {
+		name, in string
+		code     int
+		calls    int
+	}{
+		{"pass", good, 0, 4},
+		{"fail", good + "\n" + bad, 1, 6}, // the reference is the same, so it is sent once
+		{"error wins", broken + "\n" + bad, 2, 8},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			os.Remove(log)
+			code, out, errOut := vaporator(t, tt.in, "--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json")
+			if code != tt.code {
+				t.Errorf("exit code %d, want %d\n%s%s", code, tt.code, out, errOut)
+			}
+			var v struct {
+				Config struct{ Backend, Model string }
+				Cases  []struct {
+					Verdict string
+					Facts   map[string]any
+					Metrics map[string]any
+				}
+			}
+			if err := json.Unmarshal([]byte(out), &v); err != nil {
+				t.Fatal(err)
+			}
+			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != 7 || len(c.Metrics) != 6 {
+				t.Errorf("%d facts and %d metrics", len(c.Facts), len(c.Metrics))
+			}
+			b, _ := os.ReadFile(log)
+			if n := strings.Count(string(b), "x"); n != tt.calls {
+				t.Errorf("%d calls, want %d", n, tt.calls)
+			}
+		})
+	}
+}
+
+func TestNoLLMOnePair(t *testing.T) {
+	ref := filepath.Join(t.TempDir(), "ref.txt")
+	if err := os.WriteFile(ref, []byte("\ufeffAPI が落ちた。\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := vaporator(t, "API が落ちた。", "--ref", ref, "--hyp", "-", "--no-llm")
+	if code != 0 || !strings.Contains(out, "BLEU 1.000") || !strings.Contains(out, "CIDEr-D N/A") || !strings.HasPrefix(out, "SKIPPED") {
+		t.Errorf("code %d\n%s", code, out)
+	}
+}
+
+func TestBadInput(t *testing.T) {
+	ok := `{"id":"a","ref":"x","hyp":"y"}` + "\n"
+	for _, tt := range []struct{ name, in, want string }{
+		{"empty", "\n", "no lines"},
+		{"not JSON", ok + "{", ":2:"},
+		{"duplicate id", ok + ok, "already on line 1"},
+		{"no hyp", `{"id":"a","ref":"x"}`, "hyp is empty"},
+		{"misspelled key", `{"id":"a","ref":"x","hyp":"y","ref_fact":{}}`, "unknown field"},
+		{"incomplete facts", `{"id":"a","ref":"x","hyp":"y","ref_facts":{"target":"x"}}`, "missing field"},
+		{"two values", `{"id":"a","ref":"x","hyp":"y"} {}`, "more than one"},
+		{"not UTF-8", "{\"id\":\"a\",\"ref\":\"\xff\",\"hyp\":\"y\"}", "not UTF-8"},
+		{"every bad line", "{\n{", "-:2:"},
+	} {
+		code, out, errOut := vaporator(t, tt.in, "--input", "-", "--no-llm")
+		if code != 2 || out != "" || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%s: code %d, stderr %q", tt.name, code, errOut)
+		}
+	}
+}
+
+func TestBadFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"--ref", "a"},
+		{"--input", "a", "--ref", "b"},
+		{"--ref", "-", "--hyp", "-"},
+		{"--input", "a", "--claude-bin", "b"},
+		{"--input", "a", "--no-llm", "--model", "b"},
+		{"--input", "a", "--format", "xml"},
+		{"--input", "a", "b"},
+	} {
+		if code, _, _ := vaporator(t, "", args...); code != 2 {
+			t.Errorf("%v: code %d", args, code)
+		}
+	}
+}
