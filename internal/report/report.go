@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jedipunkz/vaporator/internal/facts"
 	"github.com/jedipunkz/vaporator/internal/llm"
@@ -148,58 +149,169 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 	return e.Encode(out)
 }
 
-// Table prints the facts first, with those that differ, and then the metrics.
+// Table prints one section per question: what the facts say, which differ, how
+// close the texts are, what is not available and how the scores were made.
 func Table(w io.Writer, cfg Config, rs []score.Result) error {
 	var b strings.Builder
-	for _, r := range rs {
-		if r.ID != "" {
-			fmt.Fprintf(&b, "[%s]\n", r.ID)
-		}
-		if r.Facts == nil {
-			fmt.Fprintf(&b, "facts  N/A: %s\n", oneLine(r.FactF1.Reason))
-		} else {
-			fmt.Fprintf(&b, "facts  %s\n", countLine(facts.Count(r.Facts)))
-			fmt.Fprintf(&b, "       precision %s  recall %s  F1 %s\n",
-				number(r.Precision.Score), number(r.Recall.Score), number(r.FactF1.Score))
-		}
-		for _, f := range r.Facts {
-			if f.Result != facts.Match {
-				fmt.Fprintf(&b, "  %-9s  %-13s  ref=%s  hyp=%s\n", f.Field, f.Result, text(f.Ref), text(f.Hyp))
+	cols := columns(rs)
+	rates, metrics := cols[:3], cols[3:]
+
+	n, failed := total(rs)
+	if failed < len(rs) {
+		rows := [][]string{{"", "match", "contradiction", "missing", "added", "precision", "recall", "F1"}}
+		for i, r := range rs {
+			counts := []string{"N/A", "N/A", "N/A", "N/A"}
+			if r.Facts != nil {
+				counts = countCells(facts.Count(r.Facts))
 			}
+			rows = append(rows, slices.Concat([]string{oneLine(r.ID)}, counts, scoreCells(rates, i)))
 		}
-		for i, v := range r.Metrics {
-			fmt.Fprintf(&b, "  %s %s", score.Names[i], number(v.Score))
+		if len(rs) > 1 {
+			rows = append(rows, slices.Concat([]string{"total"}, countCells(n), make([]string, len(rates))))
+			rows = append(rows, statRows(rates, 4)...)
 		}
-		b.WriteString("\n")
-		for i, v := range r.Metrics {
-			if v.Score == nil {
-				fmt.Fprintf(&b, "  N/A %s: %s\n", score.Names[i], oneLine(v.Reason))
-			}
-		}
-		b.WriteString("\n")
+		section(&b, "Facts", rows)
+	}
+	differences(&b, rs)
+
+	rows := [][]string{{""}}
+	for _, c := range metrics {
+		rows[0] = append(rows[0], c.name)
+	}
+	for i, r := range rs {
+		rows = append(rows, append([]string{oneLine(r.ID)}, scoreCells(metrics, i)...))
 	}
 	if len(rs) > 1 {
-		n, failed := total(rs)
-		fmt.Fprintf(&b, "== All %d cases ==\n", len(rs))
-		fmt.Fprintf(&b, "facts  %s  (not compared: %d cases)\n\n", countLine(n), failed)
-		fmt.Fprintf(&b, "%-9s  %6s  %6s  %8s  %8s\n", "metric", "mean", "median", "stdev", "scored")
-		for _, c := range columns(rs) {
-			s := stats(c.values)
-			fmt.Fprintf(&b, "%-9s  %6s  %6s  %8s  %8s\n", c.name,
-				number(s.Mean), number(s.Median), number(s.Stdev), fmt.Sprintf("%d/%d", s.Scored, len(rs)))
-		}
-		b.WriteString("\n")
+		rows = append(rows, statRows(metrics, 0)...)
 	}
+	section(&b, "Similarity (does not affect the exit code)", rows)
+	notAvailable(&b, rs)
+
 	if cfg.Backend != "none" {
-		fmt.Fprintf(&b, "backend %s, %s  model %s  calls %d  input tokens %d  output tokens %d\n",
+		fmt.Fprintf(&b, "Run\n  backend  %s, %s\n  model    %s\n  usage    %d calls, %d input tokens, %d output tokens\n\n",
 			cfg.Backend, cfg.BackendVersion, cfg.Model, cfg.Usage.Calls, cfg.Usage.Input, cfg.Usage.Output)
 	}
-	_, err := io.WriteString(w, b.String())
+	_, err := io.WriteString(w, strings.TrimSuffix(b.String(), "\n"))
 	return err
 }
 
-func countLine(n facts.Counts) string {
-	return fmt.Sprintf("match %d  contradiction %d  missing %d  added %d", n.Match, n.Contradiction, n.Missing, n.Added)
+// section prints rows with the first column on the left and numbers on the
+// right. A single pair of texts has no id, so its first column is empty.
+func section(b *strings.Builder, title string, rows [][]string) {
+	widths := make([]int, len(rows[0]))
+	for _, row := range rows {
+		for i, cell := range row {
+			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+		}
+	}
+	fmt.Fprintf(b, "%s\n", title)
+	for _, row := range rows {
+		var line strings.Builder
+		if widths[0] > 0 {
+			fmt.Fprintf(&line, "  %-*s", widths[0], row[0])
+		}
+		for i, cell := range row[1:] {
+			fmt.Fprintf(&line, "  %*s", widths[i+1], cell)
+		}
+		fmt.Fprintf(b, "%s\n", strings.TrimRight(line.String(), " "))
+	}
+	b.WriteString("\n")
+}
+
+func countCells(n facts.Counts) []string {
+	return []string{strconv.Itoa(n.Match), strconv.Itoa(n.Contradiction), strconv.Itoa(n.Missing), strconv.Itoa(n.Added)}
+}
+
+func scoreCells(cols []column, i int) []string {
+	var out []string
+	for _, c := range cols {
+		out = append(out, number(c.values[i].Score))
+	}
+	return out
+}
+
+// statRows sums up the columns. skip is the number of empty cells before them.
+func statRows(cols []column, skip int) [][]string {
+	rows := [][]string{{"mean"}, {"median"}, {"stdev"}, {"scored"}}
+	for i := range rows {
+		rows[i] = append(rows[i], make([]string, skip)...)
+	}
+	for _, c := range cols {
+		s := stats(c.values)
+		for i, cell := range []string{number(s.Mean), number(s.Median), number(s.Stdev), fmt.Sprintf("%d/%d", s.Scored, len(c.values))} {
+			rows[i] = append(rows[i], cell)
+		}
+	}
+	return rows
+}
+
+// differences prints the facts that do not match, contradictions first.
+func differences(b *strings.Builder, rs []score.Result) {
+	var out strings.Builder
+	for _, r := range rs {
+		id := ""
+		if r.ID != "" {
+			id = "[" + oneLine(r.ID) + "] "
+		}
+		for _, result := range []facts.Result{facts.Contradiction, facts.Missing, facts.Added} {
+			for _, f := range r.Facts {
+				if f.Result != result {
+					continue
+				}
+				fmt.Fprintf(&out, "  %s%s: %s\n", id, f.Result, f.Field)
+				if f.Ref != nil {
+					fmt.Fprintf(&out, "    ref  %s\n", text(f.Ref))
+				}
+				if f.Hyp != nil {
+					fmt.Fprintf(&out, "    hyp  %s\n", text(f.Hyp))
+				}
+			}
+		}
+	}
+	if out.Len() > 0 {
+		fmt.Fprintf(b, "Differences\n%s\n", out.String())
+	}
+}
+
+// notAvailable prints each reason once, with the cases if it is not all of them.
+func notAvailable(b *strings.Builder, rs []score.Result) {
+	type key struct{ name, reason string }
+	var order []key
+	ids := map[key][]string{}
+	add := func(id, name string, v score.Value) {
+		if v.Score != nil {
+			return
+		}
+		k := key{name, oneLine(v.Reason)}
+		if ids[k] == nil {
+			order = append(order, k)
+		}
+		ids[k] = append(ids[k], oneLine(id))
+	}
+	for _, r := range rs {
+		if r.Facts == nil {
+			add(r.ID, "Facts", r.FactF1)
+		} else {
+			add(r.ID, "Precision", r.Precision)
+			add(r.ID, "Recall", r.Recall)
+			add(r.ID, "F1", r.FactF1)
+		}
+		for i, v := range r.Metrics {
+			add(r.ID, score.Names[i], v)
+		}
+	}
+	if len(order) == 0 {
+		return
+	}
+	b.WriteString("Not available\n")
+	for _, k := range order {
+		fmt.Fprintf(b, "  %-9s  %s", k.name, k.reason)
+		if len(ids[k]) < len(rs) {
+			fmt.Fprintf(b, " [%s]", strings.Join(ids[k], ", "))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 }
 
 func number(v *float64) string {

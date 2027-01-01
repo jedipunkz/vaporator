@@ -88,7 +88,7 @@ func TestNoLLMOnePair(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ := vaporator(t, "The API went down.", "--ref", ref, "--hyp", "-", "--no-llm")
-	if code != 0 || !strings.Contains(out, "BLEU 1.000") || !strings.Contains(out, "CIDEr-D N/A") || !strings.HasPrefix(out, "facts  N/A: turned off by --no-llm") {
+	if code != 0 || !strings.Contains(out, "\n  1.000 ") || !strings.Contains(out, "CIDEr-D    needs 2") || !strings.Contains(out, "Facts      turned off by --no-llm") {
 		t.Errorf("code %d\n%s", code, out)
 	}
 }

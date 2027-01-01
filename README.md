@@ -78,8 +78,16 @@ Each line of the JSON Lines file is one case.
 ## Facts
 
 ```
-facts  match 5  contradiction 1  missing 1  added 0
-       precision 0.833  recall 0.714  F1 0.769
+Facts
+  match  contradiction  missing  added  precision  recall     F1
+      5              1        1      0      0.833   0.714  0.769
+
+Differences
+  contradiction: others
+    ref  "detected at 14:09"
+    hyp  "detected at 14:29"
+  missing: action
+    ref  "raised the pool limit"
 ```
 
 | Result | Meaning |
