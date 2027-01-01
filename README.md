@@ -1,94 +1,68 @@
 # vaporator
 
-A CLI that scores text written by an LLM against text you trust. It is made for incident reports in Japanese.
+vaporator is a CLI that scores text written by an LLM against text you trust. It is made for incident reports in Japanese.
 
-- It extracts the facts of both texts with an LLM, compares them, and counts those that match, contradict, are missing or were added. From these it computes precision, recall and F1.
-- It measures how close the texts are with BLEU, ROUGE-L, METEOR, CIDEr-D, SPICE-LLM and BERTScore. These scores do not affect the exit code, because they are high even when a fact is wrong ([article in Japanese](https://jedipunkz.rocks/post/llm-metrics-go/)).
+- It extracts the facts of both texts with Claude, and counts the facts that match, contradict, are missing, or were added.
+- It measures how similar the texts are with BLEU, ROUGE-L, METEOR, CIDEr-D, SPICE-LLM, and BERTScore. Similarity stays high even when a fact is wrong, so it does not affect the exit code ([article in Japanese](https://jedipunkz.rocks/post/llm-metrics-go/)).
 
-## Usage
+## Quick start
 
-Requires Go 1.27 or later.
-
-```sh
-go build ./cmd/vaporator
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-```
-
-Score one pair of texts. `--hyp -` reads from stdin.
+You need Go 1.27 or later.
 
 ```sh
-./vaporator score --ref ref.txt --hyp hyp.txt
+make build
 ```
 
-Score many pairs.
+vaporator sends both texts to Claude unless you pass `--no-llm`. Choose how to run it:
+
+- **Claude API.** Log in with `ant auth login` ([ant CLI quickstart](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)) or set `ANTHROPIC_API_KEY`. The API charges for each token.
+
+  ```sh
+  ./vaporator score --ref testdata/ref.txt --hyp testdata/hyp.txt
+  ```
+
+- **Claude Code.** This uses the login of the `claude` command instead of an API key.
+
+  ```sh
+  ./vaporator score --ref testdata/ref.txt --hyp testdata/hyp.txt --backend claude-cli
+  ```
+
+- **No LLM.** This sends nothing, and gives no facts and no SPICE-LLM.
+
+  ```sh
+  ./vaporator score --ref testdata/ref.txt --hyp testdata/hyp.txt --no-llm
+  ```
+
+To score many pairs, put them in a [JSON Lines file](#input).
 
 ```sh
 ./vaporator score --input testdata/cases.jsonl
 ```
 
-Use the login of Claude Code instead of an API key.
-
-```sh
-./vaporator score --input testdata/cases.jsonl --backend claude-cli --claude-bin /path/to/claude
-```
-
-Score without sending the texts anywhere. This gives no facts and no SPICE-LLM.
-
-```sh
-./vaporator score --input testdata/cases.jsonl --no-llm
-```
-
-Without `--no-llm`, both texts are sent to Claude.
-
-| Flag | Default | Content |
-|---|---|---|
-| `--ref`, `--hyp` | none | Files with the trusted and the generated text |
-| `--input` | none | JSON Lines file. Cannot be used with `--ref` or `--hyp` |
-| `--format` | `table` | `table` or `json` |
-| `--model` | `claude-opus-5-6` | Model that extracts and compares facts |
-| `--backend` | `api` | `api` or `claude-cli` |
-| `--claude-bin` | `claude` | Path of the `claude` command |
-| `--bert-dir` | none | Directory of the model for BERTScore |
-| `--corpus` | trusted texts of the input | JSON Lines file whose `ref` texts set the weights of CIDEr-D |
-| `--min-recall` | 0 | Exit with 1 if a generated text has less than this share (0 to 1) of the facts of the trusted text |
-| `--no-llm` | false | Do not use an LLM |
-
-## Input
-
-Each line of the JSON Lines file is one case.
-
-```json
-{"id":"db-pool","ref":"trusted text","hyp":"generated text"}
-```
-
-`ref_facts` gives the facts of the trusted text, so that they are not extracted. All seven fields are required. Write `null`, or an empty list, for what the text does not say.
-
-```json
-{"target":"payment API","cause":"DB connection pool exhausted","scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":"raised the pool limit","recovered":true,"others":["detected by an alert at 14:09"]}
-```
-
-| Field | Value |
-|---|---|
-| `target`, `cause`, `action` | String |
-| `scope` | `all`, `partial` |
-| `values` | List of numbers that give the size of the impact. `of` says what the number counts, `unit` is `percent`, `count` or `minute` |
-| `recovered` | `true`, `false` |
-| `others` | List of strings, one per fact that the other fields cannot hold, such as times, detection, data loss, follow-ups and owners |
-
-## Facts
+## Output
 
 ```
 Facts
   match  contradiction  missing  added  precision  recall     F1
-      5              1        1      0      0.833   0.714  0.769
+      5              0        0      0      1.000   1.000  1.000
 
-Differences
-  contradiction: others
-    ref  "detected at 14:09"
-    hyp  "detected at 14:29"
-  missing: action
-    ref  "raised the pool limit"
+Similarity (does not affect the exit code)
+   BLEU  ROUGE-L  METEOR  CIDEr-D  SPICE-LLM  BERTScore
+  0.114    0.387   0.456      N/A      0.148        N/A
+
+Not available
+  CIDEr-D    needs 2 or more different reference texts (see --corpus)
+  BERTScore  no model (see --bert-dir)
+
+Run
+  backend  claude-cli, 2.1.358 (Claude Code)
+  model    claude-opus-5-6
+  usage    5 calls, 17045 input tokens, 1316 output tokens
 ```
+
+With several cases, each case is a row, and the total, mean, median, and standard deviation follow.
+
+### Facts
 
 | Result | Meaning |
 |---|---|
@@ -97,37 +71,108 @@ Differences
 | missing | Only the trusted text says it |
 | added | Only the generated text says it |
 
-- Precision is the share of the facts of the generated text that match. Recall is the same for the trusted text.
-- Look at the contradictions first. One contradiction among many matches still gives a high F1.
-- There is no pass or fail. The numbers cover only the facts that were extracted, so they do not prove that the whole text is right.
+- Precision is the share of the facts of the generated text that match.
+- Recall is the share of the facts of the trusted text that match.
+- F1 combines precision and recall.
 
-`scope`, `recovered` and facts that are written the same way in both texts are compared in code. The LLM checks each of the others against the whole other text.
+If facts do not match, a `Differences` section lists them.
 
-## Exit codes
+```
+Differences
+  contradiction: others
+    ref  "detected at 14:09"
+    hyp  "detected at 14:29"
+  missing: action
+    ref  "raised the pool limit"
+```
 
-| Exit code | Condition |
-|---|---|
-| 0 | None of the below, or `--no-llm` was given |
-| 1 | A fact contradicts the trusted text, or recall is under `--min-recall` |
-| 2 | Extraction or comparison failed, the trusted text has no facts, or the input or flags are invalid |
+Look at the contradictions first, because one contradiction among many matches still gives a high F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
 
-With several cases, the highest exit code wins. Missing facts alone give 0 unless `--min-recall` is set.
+Code compares `scope`, `recovered`, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs.
 
-## Metrics
+### Similarity
 
 | Metric | Range | Notes |
 |---|---|---|
-| FactF1 | 0 to 1 | F1 of the precision and recall of the facts |
 | BLEU | 0 to 1 | Sentence level, smoothed like sacrebleu |
 | ROUGE-L | 0 to 1 | beta = 1 |
 | METEOR | 0 to 1 | Matches surface and dictionary forms, no synonyms |
-| CIDEr-D | 0 to 10 | Needs two or more different trusted texts. Scores change with the set of trusted texts. Only for short texts: a difference of 20 words in length already brings the score close to 0 |
-| SPICE-LLM | 0 to 1 | An LLM extracts objects, attributes and relations. Not comparable with SPICE of the paper |
-| BERTScore | 0 to 1 | Only for texts under 512 tokens. Unrelated texts still get about 0.7 |
+| CIDEr-D | 0 to 10 | Needs two or more different trusted texts, and changes with the set of them. Use it only for short texts: a difference of 20 words in length brings the score close to 0 |
+| SPICE-LLM | 0 to 1 | Claude extracts objects, attributes, and relations. Not comparable with the SPICE of the paper |
+| BERTScore | 0 to 1 | Needs a [model](#set-up-bertscore) and texts under 512 tokens. Unrelated texts still get about 0.7 |
 
-A metric that cannot be computed is N/A with a reason, not 0.
+A score that cannot be computed is N/A with a reason, not 0.
 
-## Setup for BERTScore
+### JSON
+
+`--format json` prints everything, including the facts that match.
+
+| Key | Content |
+|---|---|
+| `config` | Backend, model, dictionary, and token usage |
+| `cases[]` | `id`, `counts`, `precision`, `recall`, `fact_f1`, `facts`, and `metrics` of each case |
+| `summary` | Total `counts`, number of cases `not_compared`, and statistics of each metric |
+
+Each score is an object with `score`, `max`, and, if `score` is `null`, `reason`. `counts` and `facts` are `null` if the facts could not be compared.
+
+### Exit codes
+
+| Exit code | Condition |
+|---|---|
+| 0 | None of the conditions below, or you passed `--no-llm` |
+| 1 | A fact contradicts the trusted text, or recall is under `--min-recall` |
+| 2 | Extraction or comparison failed, the trusted text has no facts, or the input or flags are invalid |
+
+With several cases, the highest exit code wins. Missing facts alone give 0 unless you set `--min-recall`.
+
+## Flags
+
+| Flag | Default | Content |
+|---|---|---|
+| `--ref`, `--hyp` | none | Files with the trusted and the generated text. One of them can be `-` for stdin |
+| `--input` | none | JSON Lines file, or `-` for stdin. Cannot be used with `--ref` or `--hyp` |
+| `--format` | `table` | `table` or `json` |
+| `--min-recall` | 0 | Lowest recall, from 0 to 1, that does not give exit code 1 |
+| `--backend` | `api` | `api` or `claude-cli` |
+| `--model` | `claude-opus-5-6` | Claude model that extracts and compares facts |
+| `--claude-bin` | `claude` | Path of the `claude` command, for `--backend claude-cli` |
+| `--no-llm` | false | Send nothing to an LLM |
+| `--corpus` | trusted texts of the input | JSON Lines file whose `ref` texts set the weights of CIDEr-D |
+| `--bert-dir` | none | Directory of the model for BERTScore |
+
+## Input
+
+Each line of the JSON Lines file is one case. `id`, `ref`, and `hyp` are required, and each `id` must be unique.
+
+```json
+{"id":"db-pool","ref":"trusted text","hyp":"generated text"}
+```
+
+To supply the facts of the trusted text yourself, add them to the case as `ref_facts`. vaporator then does not extract them. This is the value of `ref_facts`:
+
+```json
+{
+  "target": "payment API",
+  "cause": "DB connection pool exhausted",
+  "scope": null,
+  "values": [{"of": "error rate", "value": 12, "unit": "percent"}],
+  "action": "raised the pool limit",
+  "recovered": true,
+  "others": ["detected by an alert at 14:09"]
+}
+```
+
+All seven fields are required. If the text does not say something, write `null`, or an empty list for `values` and `others`.
+
+| Field | Value |
+|---|---|
+| `target`, `cause`, `action` | String |
+| `scope` | `all` or `partial`, for the users who were affected |
+| `values` | List of numbers that give the size of the impact. `of` says what the number measures, and `unit` is `percent`, `count`, or `minute` |
+| `recovered` | `true` or `false` |
+| `others` | List of strings, one for each fact that the other fields cannot hold, such as times, detection, data loss, follow-ups, and owners |
+
+## Set up BERTScore
 
 Download the model (712 MB) and keep its first 9 layers.
 
@@ -143,21 +188,25 @@ python scripts/cut_model.py full.onnx model/model.onnx
 ./vaporator score --input testdata/cases.jsonl --bert-dir model
 ```
 
-## Tests
+## Development
 
-The tests need no API key. Set `VAPORATOR_BERT_DIR` to check BERTScore too.
+`make` runs vet, the tests, and the build. The tests need no API key. To check BERTScore too, set `VAPORATOR_BERT_DIR`.
 
 ```sh
-go test ./...
+make
 VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
 ```
 
-`testdata/cases.jsonl` has six fictional incidents in Japanese, the language that the tool scores. Each has a paraphrase, a text with one wrong fact (`wrong`) and a text with one fact left out (`missing`).
-
-`testdata/long.jsonl` has one longer report with a timeline and follow-ups, with the same kinds of changes.
-
-To measure how often the facts are compared right, run both files with a real LLM. This uses the login of Claude Code and sends about 60 requests per run.
+To measure how often vaporator tells contradictions, missing facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 60 requests for each run.
 
 ```sh
 VAPORATOR_EVAL_CLAUDE=$(command -v claude) VAPORATOR_EVAL_RUNS=3 go test -count=1 -run TestAccuracy -v ./internal/facts
 ```
+
+All test data is fictional and in Japanese.
+
+| File in `testdata` | Content |
+|---|---|
+| `ref.txt`, `hyp.txt` | One pair, the same texts as `db-pool/paraphrase` in `cases.jsonl` |
+| `cases.jsonl` | Six short incidents, each with a paraphrase, a wrong fact (`wrong`), and a fact left out (`missing`) |
+| `long.jsonl` | One longer report with a timeline and follow-ups, with the same kinds of changes |
