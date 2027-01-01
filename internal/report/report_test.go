@@ -35,3 +35,37 @@ func TestTableEscapesControlCharacters(t *testing.T) {
 		t.Errorf("escape sequence in %q", b.String())
 	}
 }
+
+func TestTable(t *testing.T) {
+	v := func(x float64) score.Value { return score.Value{Score: &x} }
+	r := score.Result{Precision: v(0.5), Recall: v(1), FactF1: v(0.667), Facts: []facts.Comparison{
+		{Field: "target", Ref: "API", Hyp: "API", Result: facts.Match},
+		{Field: "others", Hyp: "x", Result: facts.Added},
+	}}
+	for i := range r.Metrics {
+		r.Metrics[i] = v(0.25)
+	}
+	r.Metrics[5] = score.Value{Reason: "no model"}
+	var b strings.Builder
+	if err := Table(&b, Config{Backend: "none"}, []score.Result{r}); err != nil {
+		t.Fatal(err)
+	}
+	want := `Facts
+  match  contradiction  missing  added  precision  recall     F1
+      1              0        0      1      0.500   1.000  0.667
+
+Differences
+  added: others
+    hyp  "x"
+
+Similarity (does not affect the exit code)
+   BLEU  ROUGE-L  METEOR  CIDEr-D  SPICE-LLM  BERTScore
+  0.250    0.250   0.250    0.250      0.250        N/A
+
+Not available
+  BERTScore  no model
+`
+	if b.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}
