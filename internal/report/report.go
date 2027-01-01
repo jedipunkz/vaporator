@@ -13,6 +13,7 @@ import (
 
 	"github.com/jedipunkz/vaporator/internal/facts"
 	"github.com/jedipunkz/vaporator/internal/llm"
+	"github.com/jedipunkz/vaporator/internal/metrics"
 	"github.com/jedipunkz/vaporator/internal/score"
 )
 
@@ -23,7 +24,8 @@ type Config struct {
 	Model          string    `json:"model,omitempty"`
 	BERTDir        string    `json:"bert_dir,omitempty"`
 	Corpus         string    `json:"corpus,omitempty"`
-	Dictionary     string    `json:"dictionary"`
+	Dictionary     string    `json:"dictionary"` // for Japanese
+	Stemmer        string    `json:"stemmer"`    // for English
 	RougeBeta      float64   `json:"rouge_beta"`
 	Usage          llm.Usage `json:"usage"`
 }
@@ -109,6 +111,7 @@ func key(name string) string {
 func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 	type result struct {
 		ID        string                 `json:"id,omitempty"`
+		Language  metrics.Language       `json:"language"`
 		Counts    *facts.Counts          `json:"counts"` // null when the facts could not be compared
 		Precision score.Value            `json:"precision"`
 		Recall    score.Value            `json:"recall"`
@@ -127,7 +130,7 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 	}{Config: cfg}
 	for _, r := range rs {
 		c := result{
-			ID: r.ID, Precision: r.Precision, Recall: r.Recall, FactF1: r.FactF1,
+			ID: r.ID, Language: r.Language, Precision: r.Precision, Recall: r.Recall, FactF1: r.FactF1,
 			Facts: r.Facts, Metrics: map[string]score.Value{},
 		}
 		if r.Facts != nil {

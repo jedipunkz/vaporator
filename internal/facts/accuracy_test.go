@@ -35,7 +35,7 @@ func TestAccuracy(t *testing.T) {
 	}
 	client := llm.NewClient(b, 8)
 	t.Cleanup(func() { t.Logf("usage %+v", client.Usage()) })
-	for _, file := range []string{"cases.jsonl", "long.jsonl"} {
+	for _, file := range []string{"cases.jsonl", "long.jsonl", "english.jsonl"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			cases, err := input.Cases("../../testdata/"+file, nil)

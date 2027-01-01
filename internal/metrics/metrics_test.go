@@ -48,7 +48,7 @@ func TestIdenticalTextGetsFullScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := tok.Tokenize("検索 API の Pod がメモリ不足で落ちた。")
+	ts := tok.Tokenize("検索 API の Pod がメモリ不足で落ちた。", Japanese)
 	ws := Surfaces(ts)
 	check(t, BLEU(ws, [][]string{ws}), 1)
 	check(t, ROUGEL(ws, [][]string{ws}, 1), 1)

@@ -1,6 +1,6 @@
 # vaporator
 
-vaporator is a CLI that scores text written by an LLM against text you trust. It is made for incident reports in Japanese.
+vaporator is a CLI that scores text written by an LLM against text you trust. It is made for incident reports in Japanese and English.
 
 - It extracts the facts of both texts with Claude, and counts the facts that match, contradict, are missing, or were added.
 - It measures how similar the texts are with BLEU, ROUGE-L, METEOR, CIDEr-D, SPICE-LLM, and BERTScore. Similarity stays high even when a fact is wrong, so it does not affect the exit code ([article in Japanese](https://jedipunkz.rocks/post/llm-metrics-go/)).
@@ -96,12 +96,14 @@ Code compares `scope`, `recovered`, and the facts that both texts write in the s
 |---|---|---|
 | BLEU | 0 to 1 | Sentence level, smoothed like sacrebleu |
 | ROUGE-L | 0 to 1 | beta = 1 |
-| METEOR | 0 to 1 | Matches surface and dictionary forms, no synonyms |
+| METEOR | 0 to 1 | Matches words as written and in dictionary form (the stem in English), no synonyms |
 | CIDEr-D | 0 to 10 | Needs two or more different trusted texts, and changes with the set of them. Use it only for short texts: a difference of 20 words in length brings the score close to 0 |
 | SPICE-LLM | 0 to 1 | Claude extracts objects, attributes, and relations. Not comparable with the SPICE of the paper |
 | BERTScore | 0 to 1 | Needs a [model](#set-up-bertscore) and texts under 512 tokens. Unrelated texts still get about 0.7 |
 
 A score that cannot be computed is N/A with a reason, not 0.
+
+The language decides how the texts are split into words. If either text has kana or kanji, both are split as Japanese. Otherwise, both are split as English, in lower case. Do not compare scores across languages. If one text is Japanese and the other is English, the scores are close to 0, although the facts can still be compared.
 
 ### JSON
 
@@ -109,8 +111,8 @@ A score that cannot be computed is N/A with a reason, not 0.
 
 | Key | Content |
 |---|---|
-| `config` | Backend, model, dictionary, and token usage |
-| `cases[]` | `id`, `counts`, `precision`, `recall`, `fact_f1`, `facts`, and `metrics` of each case |
+| `config` | Backend, model, dictionary, stemmer, and token usage |
+| `cases[]` | `id`, `language` (`ja` or `en`), `counts`, `precision`, `recall`, `fact_f1`, `facts`, and `metrics` of each case |
 | `summary` | Total `counts`, number of cases `not_compared`, and statistics of each metric |
 
 Each score is an object with `score`, `max`, and, if `score` is `null`, `reason`. `counts` and `facts` are `null` if the facts could not be compared.
@@ -197,16 +199,17 @@ make
 VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
 ```
 
-To measure how often vaporator tells contradictions, missing facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 60 requests for each run.
+To measure how often vaporator tells contradictions, missing facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 75 requests for each run.
 
 ```sh
 VAPORATOR_EVAL_CLAUDE=$(command -v claude) VAPORATOR_EVAL_RUNS=3 go test -count=1 -run TestAccuracy -v ./internal/facts
 ```
 
-All test data is fictional and in Japanese.
+All test data is fictional. It is in Japanese, except for `english.jsonl`.
 
 | File in `testdata` | Content |
 |---|---|
 | `ref.txt`, `hyp.txt` | One pair, the same texts as `db-pool/paraphrase` in `cases.jsonl` |
 | `cases.jsonl` | Six short incidents, each with a paraphrase, a wrong fact (`wrong`), and a fact left out (`missing`) |
 | `long.jsonl` | One longer report with a timeline and follow-ups, with the same kinds of changes |
+| `english.jsonl` | Two short incidents in English, with the same kinds of changes as `cases.jsonl` |

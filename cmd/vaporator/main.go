@@ -151,7 +151,7 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	s := score.Scorer{Tokenizer: tok}
 	cfg := report.Config{
 		Backend: "none", BERTDir: o.bertDir, Corpus: o.corpus,
-		Dictionary: metrics.Dictionary, RougeBeta: score.RougeBeta,
+		Dictionary: metrics.Dictionary, Stemmer: metrics.Stemmer, RougeBeta: score.RougeBeta,
 	}
 	if o.bertDir != "" {
 		if s.Embedder, err = metrics.NewEmbedder(ctx, o.bertDir); err != nil {

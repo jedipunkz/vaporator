@@ -6,6 +6,7 @@ require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
 	github.com/ikawaha/kagome-dict/ipa v1.2.7
 	github.com/ikawaha/kagome/v2 v2.11.1
+	github.com/kljensen/snowball v0.10.0
 	github.com/knights-analytics/hugot v0.9.1
 	golang.org/x/text v0.45.0
 )
