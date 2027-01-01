@@ -23,7 +23,7 @@ import (
 // Exit codes. With several cases, the highest one wins.
 const (
 	exitOK    = 0 // neither of the below, or --no-llm
-	exitFail  = 1 // a fact contradicts the trusted text
+	exitFail  = 1 // a fact contradicts the trusted text, or recall is under --min-recall
 	exitError = 2 // an error, or the facts of a case could not be compared
 )
 
@@ -47,6 +47,7 @@ type options struct {
 	ref, hyp, input, corpus, format string
 	model, backend, claudeBin       string
 	bertDir                         string
+	minRecall                       float64
 	noLLM                           bool
 }
 
@@ -67,6 +68,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.backend, "backend", "api", "api or claude-cli")
 	fs.StringVar(&o.claudeBin, "claude-bin", "claude", "`path` of the claude command, with --backend claude-cli")
 	fs.StringVar(&o.bertDir, "bert-dir", "", "`directory` of the ONNX model for BERTScore")
+	fs.Float64Var(&o.minRecall, "min-recall", 0, "exit with 1 if a generated text has less than this share (0 to 1) of the facts of the trusted text")
 	fs.BoolVar(&o.noLLM, "no-llm", false, "send nothing to an LLM: no facts and no SPICE-LLM")
 	if len(args) == 0 || args[0] != "score" {
 		fs.Usage()
@@ -91,8 +93,10 @@ func parse(args []string, stderr io.Writer) (options, error) {
 		return o, fmt.Errorf("unknown --format %q", o.format)
 	case o.backend != "api" && o.backend != "claude-cli":
 		return o, fmt.Errorf("unknown --backend %q", o.backend)
-	case o.noLLM && (set["model"] || set["backend"] || set["claude-bin"]):
-		return o, errors.New("--no-llm cannot be used with --model, --backend or --claude-bin")
+	case o.noLLM && (set["model"] || set["backend"] || set["claude-bin"] || set["min-recall"]):
+		return o, errors.New("--no-llm cannot be used with --model, --backend, --claude-bin or --min-recall")
+	case !(o.minRecall >= 0 && o.minRecall <= 1): // also NaN
+		return o, errors.New("--min-recall has to be from 0 to 1")
 	case set["claude-bin"] && o.backend != "claude-cli":
 		return o, errors.New("--claude-bin needs --backend claude-cli")
 	}
@@ -187,16 +191,16 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	if o.noLLM {
 		return exitOK, nil
 	}
-	return exitCode(results), nil
+	return exitCode(results, o.minRecall), nil
 }
 
-func exitCode(rs []score.Result) int {
+func exitCode(rs []score.Result, minRecall float64) int {
 	code := exitOK
 	for _, r := range rs {
 		switch {
 		case r.Recall.Score == nil: // nothing was checked
 			code = max(code, exitError)
-		case facts.Count(r.Facts).Contradiction > 0:
+		case facts.Count(r.Facts).Contradiction > 0 || *r.Recall.Score < minRecall:
 			code = max(code, exitFail)
 		}
 	}

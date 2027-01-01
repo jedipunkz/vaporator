@@ -50,6 +50,7 @@ Without `--no-llm`, both texts are sent to Claude.
 | `--claude-bin` | `claude` | Path of the `claude` command |
 | `--bert-dir` | none | Directory of the model for BERTScore |
 | `--corpus` | trusted texts of the input | JSON Lines file whose `ref` texts set the weights of CIDEr-D |
+| `--min-recall` | 0 | Exit with 1 if a generated text has less than this share (0 to 1) of the facts of the trusted text |
 | `--no-llm` | false | Do not use an LLM |
 
 ## Input
@@ -99,10 +100,10 @@ facts  match 5  contradiction 1  missing 1  added 0
 | Exit code | Condition |
 |---|---|
 | 0 | None of the below, or `--no-llm` was given |
-| 1 | A fact contradicts the trusted text |
+| 1 | A fact contradicts the trusted text, or recall is under `--min-recall` |
 | 2 | Extraction or comparison failed, the trusted text has no facts, or the input or flags are invalid |
 
-With several cases, the highest exit code wins. Missing facts alone give 0.
+With several cases, the highest exit code wins. Missing facts alone give 0 unless `--min-recall` is set.
 
 ## Metrics
 

@@ -43,18 +43,20 @@ func TestScore(t *testing.T) {
 	silent := `{"id":"silent","ref":"The API recovered.","hyp":"The API failed, silent."}`
 	broken := `{"id":"broken","ref":"The DB failed.","hyp":"crash"}`
 	for _, tt := range []struct {
-		name, in string
-		code     int
-		calls    int
+		name, in  string
+		minRecall string
+		code      int
+		calls     int
 	}{
-		{"all facts match", good, 0, 4},
-		{"contradiction", good + "\n" + bad, 1, 6}, // the reference is the same, so it is sent once
-		{"missing fact", silent, 0, 4},
-		{"error wins", broken + "\n" + bad, 2, 8},
+		{"all facts match", good, "1", 0, 4},
+		{"contradiction", good + "\n" + bad, "0", 1, 6}, // the reference is the same, so it is sent once
+		{"missing fact", silent, "0.6", 0, 4},           // recall is 2/3
+		{"recall too low", silent, "0.7", 1, 4},
+		{"error wins", broken + "\n" + bad, "0", 2, 8},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Remove(log)
-			code, out, errOut := vaporator(t, tt.in, "--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json")
+			code, out, errOut := vaporator(t, tt.in, "--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json", "--min-recall", tt.minRecall)
 			if code != tt.code {
 				t.Errorf("exit code %d, want %d\n%s%s", code, tt.code, out, errOut)
 			}
@@ -119,6 +121,9 @@ func TestBadFlags(t *testing.T) {
 		{"--ref", "-", "--hyp", "-"},
 		{"--input", "a", "--claude-bin", "b"},
 		{"--input", "a", "--no-llm", "--model", "b"},
+		{"--input", "a", "--no-llm", "--min-recall", "0.5"},
+		{"--input", "a", "--min-recall", "1.1"},
+		{"--input", "a", "--min-recall", "NaN"},
 		{"--input", "a", "--format", "xml"},
 		{"--input", "a", "b"},
 	} {
