@@ -74,6 +74,39 @@ func TestAPIFailures(t *testing.T) {
 	}
 }
 
+func TestCheck(t *testing.T) {
+	answer := func(json string) [2]string { return [2]string{"end_turn", json} }
+	var out struct{ A, B int }
+	req := testReq
+	req.Check = func() error {
+		if out.A != 1 || out.B != 0 {
+			return fmt.Errorf("got %v", out)
+		}
+		return nil
+	}
+
+	// B of the first answer must not stay in the second one.
+	c, _ := serve(t, answer(`{"a":2,"b":2}`), answer(`{"a":1}`))
+	if err := c.Ask(context.Background(), req, &out); err != nil {
+		t.Error(err)
+	}
+	if u := c.Usage(); u != (Usage{2, 20, 10}) {
+		t.Errorf("usage = %v", u)
+	}
+
+	// Failures of the API and of the check share the attempts: serve fails the
+	// test at a fourth request.
+	c, sent := serve(t, [2]string{"max_tokens", ""}, answer(`{"a":2}`), answer(`{"a":3}`))
+	if _, ok := errors.AsType[*SchemaError](c.Ask(context.Background(), req, &out)); !ok || len(*sent) != 3 {
+		t.Errorf("wrong error, or %d requests", len(*sent))
+	}
+
+	c, sent = serve(t, answer(`{"a":2}`), [2]string{"refusal", ""})
+	if _, ok := errors.AsType[*RefusalError](c.Ask(context.Background(), req, &out)); !ok || len(*sent) != 2 {
+		t.Errorf("wrong error, or %d requests", len(*sent))
+	}
+}
+
 func TestCLI(t *testing.T) {
 	dir := t.TempDir()
 	script := `#!/bin/sh
@@ -81,6 +114,7 @@ func TestCLI(t *testing.T) {
 text=$(cat)
 case "$text" in
 i) echo '{"subtype":"success","structured_output":{"a":7},"usage":{"input_tokens":1,"cache_read_input_tokens":2,"output_tokens":3}}';;
+schema) echo '{"subtype":"error_max_structured_output_retries","is_error":true,"usage":{"input_tokens":1}}'; exit 1;;
 *) echo '{"subtype":"success","is_error":true,"result":"Please run /login"}'; exit 1;;
 esac
 `
@@ -106,6 +140,17 @@ esac
 		t.Error("a failed command gave no error")
 	} else {
 		t.Log(err)
+	}
+	c = NewClient(b, 1)
+	bad.Input = "schema" // the command has retried it already
+	if err := c.Ask(context.Background(), bad, &out); err == nil || c.Usage().Calls != 1 {
+		t.Errorf("got %v after %d calls", err, c.Usage().Calls)
+	}
+	c = NewClient(b, 1)
+	invalid := testReq
+	invalid.Check = func() error { return errors.New("invalid") }
+	if err := c.Ask(context.Background(), invalid, &out); err == nil || c.Usage() != (Usage{3, 9, 9}) {
+		t.Errorf("got %v, usage %v", err, c.Usage())
 	}
 	if _, err := NewCLI(context.Background(), "./none", "x"); err == nil {
 		t.Error("a missing command gave no error")

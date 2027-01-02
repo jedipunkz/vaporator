@@ -4,8 +4,15 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"sync"
+)
+
+const (
+	maxAttempts    = 3
+	startMaxTokens = 4096 // includes thinking tokens
 )
 
 // Request is one question. Input is untrusted text, so it is kept apart from
@@ -16,12 +23,18 @@ type Request struct {
 	// Schema is a JSON Schema of an object. Every name in its "required" list
 	// has to be in the answer.
 	Schema map[string]any
+	// Check finds mistakes that the schema cannot rule out. It runs after Ask
+	// has decoded an answer, and an error makes Ask request another one. It can
+	// be nil.
+	Check func() error
+
+	maxTokens int64 // set by Ask
 }
 
 // Backend answers a request with JSON.
 type Backend interface {
-	// Generate returns JSON that has every required field. Usage is valid even
-	// when err is not nil.
+	// Generate asks once and returns JSON that has every required field. Usage
+	// is valid even when err is not nil.
 	Generate(ctx context.Context, req Request) (json.RawMessage, Usage, error)
 	// Version identifies the backend in the output.
 	Version() string
@@ -55,7 +68,8 @@ func (e *TruncatedError) Error() string {
 	return fmt.Sprintf("truncated at max_tokens=%d", e.MaxTokens)
 }
 
-// SchemaError means that the output does not match the schema.
+// SchemaError means that the output does not match the schema or fails the
+// check of the request.
 type SchemaError struct{ Reason string }
 
 func (e *SchemaError) Error() string { return "schema mismatch: " + e.Reason }
@@ -80,7 +94,9 @@ func (c *Client) Usage() Usage {
 	return c.usage
 }
 
-// Ask decodes the answer to req into out.
+// Ask decodes the answer to req into out. It asks again if the answer is cut off
+// or invalid, because the same request can succeed the next time. Refusals, and
+// API errors that the SDK already retried, are final.
 func (c *Client) Ask(ctx context.Context, req Request, out any) error {
 	select {
 	case c.slots <- struct{}{}:
@@ -88,6 +104,22 @@ func (c *Client) Ask(ctx context.Context, req Request, out any) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	req.maxTokens = startMaxTokens
+	var err error
+	for range maxAttempts {
+		if err = c.once(ctx, req, out); err == nil {
+			return nil
+		}
+		if _, ok := errors.AsType[*TruncatedError](err); ok {
+			req.maxTokens *= 2
+		} else if _, ok := errors.AsType[*SchemaError](err); !ok {
+			return err
+		}
+	}
+	return fmt.Errorf("gave up after %d attempts: %w", maxAttempts, err)
+}
+
+func (c *Client) once(ctx context.Context, req Request, out any) error {
 	raw, usage, err := c.backend.Generate(ctx, req)
 	c.mu.Lock()
 	c.usage.add(usage)
@@ -95,8 +127,15 @@ func (c *Client) Ask(ctx context.Context, req Request, out any) error {
 	if err != nil {
 		return err
 	}
+	// Nothing of an earlier, invalid answer may stay.
+	reflect.ValueOf(out).Elem().SetZero()
 	if err := json.Unmarshal(raw, out); err != nil {
 		return &SchemaError{Reason: err.Error()}
+	}
+	if req.Check != nil {
+		if err := req.Check(); err != nil {
+			return &SchemaError{Reason: err.Error()}
+		}
 	}
 	return nil
 }
