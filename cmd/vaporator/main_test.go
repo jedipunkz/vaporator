@@ -56,14 +56,15 @@ func TestScore(t *testing.T) {
 		code     int
 		calls    int
 	}{
-		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 4},
-		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 6},                       // the reference is the same, so it is sent once
-		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 4}, // recall is 2/3
-		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 4},
-		{"no match", nothing, "", 0, 3, 1, 5},                                       // precision is N/A
-		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 5}, // precision is 3/5
-		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 5},
-		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 8},
+		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 2},
+		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 3},                       // the reference is the same, so it is sent once
+		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 2}, // recall is 2/3
+		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 2},
+		{"no match", nothing, "", 0, 3, 1, 3},                                       // precision is N/A
+		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 3}, // precision is 3/5
+		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 3},
+		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 4},
+		{"SPICE-LLM", good, "--spice", 3, 3, 0, 4},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Remove(log)
@@ -76,7 +77,10 @@ func TestScore(t *testing.T) {
 				Cases  []struct {
 					Counts  struct{ Match int }
 					Facts   []any
-					Metrics map[string]any
+					Metrics map[string]struct {
+						Score  *float64
+						Reason string
+					}
 				}
 			}
 			if err := json.Unmarshal([]byte(out), &v); err != nil {
@@ -84,6 +88,10 @@ func TestScore(t *testing.T) {
 			}
 			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != tt.facts || c.Counts.Match != tt.match || len(c.Metrics) != 6 {
 				t.Errorf("%d facts, %d matches and %d metrics", len(c.Facts), c.Counts.Match, len(c.Metrics))
+			}
+			spice := v.Cases[len(v.Cases)-1].Metrics["spice_llm"]
+			if on := strings.Contains(tt.flags, "--spice"); on != (spice.Score != nil) || on == strings.Contains(spice.Reason, "--spice") {
+				t.Errorf("SPICE-LLM is %v, reason %q", spice.Score, spice.Reason)
 			}
 			b, _ := os.ReadFile(log)
 			if n := strings.Count(string(b), "x"); n != tt.calls {
@@ -134,6 +142,7 @@ func TestBadFlags(t *testing.T) {
 		{"--input", "a", "--no-llm", "--model", "b"},
 		{"--input", "a", "--no-llm", "--min-recall", "0.5"},
 		{"--input", "a", "--no-llm", "--min-precision", "0.5"},
+		{"--input", "a", "--no-llm", "--spice"},
 		{"--input", "a", "--min-recall", "1.1"},
 		{"--input", "a", "--min-precision", "1.1"},
 		{"--input", "a", "--min-precision", "NaN"},
