@@ -12,19 +12,11 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
-	"github.com/jedipunkz/vaporator/internal/facts"
 	"github.com/jedipunkz/vaporator/internal/input"
 	"github.com/jedipunkz/vaporator/internal/llm"
 	"github.com/jedipunkz/vaporator/internal/metrics"
 	"github.com/jedipunkz/vaporator/internal/report"
 	"github.com/jedipunkz/vaporator/internal/score"
-)
-
-// Exit codes. With several cases, the highest one wins.
-const (
-	exitOK    = 0 // neither of the below, or --no-llm
-	exitFail  = 1 // a fact contradicts the trusted text, no fact matches, or a rate is under its --min flag
-	exitError = 2 // an error, or the facts of a case could not be compared
 )
 
 // concurrency is how many LLM requests run at the same time.
@@ -48,7 +40,7 @@ type options struct {
 	model, backend, claudeBin       string
 	bertDir                         string
 	minRecall, minPrecision         float64
-	noLLM                           bool
+	noLLM, spice                    bool
 }
 
 func parse(args []string, stderr io.Writer) (options, error) {
@@ -71,6 +63,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.Float64Var(&o.minRecall, "min-recall", 0, "exit with 1 if a generated text has less than this share (0 to 1) of the facts of the trusted text")
 	fs.Float64Var(&o.minPrecision, "min-precision", 0, "exit with 1 if less than this share (0 to 1) of the facts of a generated text match")
 	fs.BoolVar(&o.noLLM, "no-llm", false, "send nothing to an LLM: no facts and no SPICE-LLM")
+	fs.BoolVar(&o.spice, "spice", false, "also compute SPICE-LLM, which needs one more LLM call for each text")
 	if len(args) == 0 || args[0] != "score" {
 		fs.Usage()
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
@@ -94,8 +87,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 		return o, fmt.Errorf("unknown --format %q", o.format)
 	case o.backend != "api" && o.backend != "claude-cli":
 		return o, fmt.Errorf("unknown --backend %q", o.backend)
-	case o.noLLM && (set["model"] || set["backend"] || set["claude-bin"] || set["min-recall"] || set["min-precision"]):
-		return o, errors.New("--no-llm cannot be used with --model, --backend, --claude-bin, --min-recall or --min-precision")
+	case o.noLLM && (set["model"] || set["backend"] || set["claude-bin"] || set["min-recall"] || set["min-precision"] || o.spice):
+		return o, errors.New("--no-llm cannot be used with --model, --backend, --claude-bin, --min-recall, --min-precision or --spice")
 	case !(o.minRecall >= 0 && o.minRecall <= 1): // also NaN
 		return o, errors.New("--min-recall has to be from 0 to 1")
 	case !(o.minPrecision >= 0 && o.minPrecision <= 1):
@@ -109,7 +102,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parse(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
-		return exitOK
+		return report.ExitOK
 	}
 	if err == nil {
 		var code int
@@ -118,7 +111,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	fmt.Fprintln(stderr, "vaporator:", err)
-	return exitError
+	return report.ExitError
 }
 
 func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
@@ -151,10 +144,11 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	if err != nil {
 		return 0, err
 	}
-	s := score.Scorer{Tokenizer: tok}
+	s := score.Scorer{Tokenizer: tok, SPICE: o.spice}
 	cfg := report.Config{
 		Backend: "none", BERTDir: o.bertDir, Corpus: o.corpus,
 		Dictionary: metrics.Dictionary, Stemmer: metrics.Stemmer, RougeBeta: score.RougeBeta,
+		MinRecall: o.minRecall, MinPrecision: o.minPrecision,
 	}
 	if o.bertDir != "" {
 		if s.Embedder, err = metrics.NewEmbedder(ctx, o.bertDir); err != nil {
@@ -191,24 +185,5 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	if err := write(stdout, cfg, results); err != nil {
 		return 0, err
 	}
-	if o.noLLM {
-		return exitOK, nil
-	}
-	return exitCode(results, o.minRecall, o.minPrecision), nil
-}
-
-func exitCode(rs []score.Result, minRecall, minPrecision float64) int {
-	code := exitOK
-	for _, r := range rs {
-		switch {
-		case r.Recall.Score == nil: // nothing was checked
-			code = max(code, exitError)
-		case facts.Count(r.Facts).Contradiction > 0,
-			*r.Recall.Score == 0, // also a generated text without facts, which has no precision
-			*r.Recall.Score < minRecall,
-			r.Precision.Score != nil && *r.Precision.Score < minPrecision:
-			code = max(code, exitFail)
-		}
-	}
-	return code
+	return report.Judge(cfg, results).ExitCode, nil
 }

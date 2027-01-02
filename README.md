@@ -42,25 +42,38 @@ To score many pairs, put them in a [JSON Lines file](#input).
 ## Output
 
 ```
+Result: exit code 0
+  no extracted fact contradicts the trusted text, but this does not prove that the whole text is right
+
 Facts
   match  contradiction  missing  added  precision  recall     F1
       5              0        0      0      1.000   1.000  1.000
 
 Similarity (does not affect the exit code)
    BLEU  ROUGE-L  METEOR  CIDEr-D  SPICE-LLM  BERTScore
-  0.114    0.387   0.456      N/A      0.148        N/A
+  0.114    0.387   0.456      N/A        N/A        N/A
 
 Not available
   CIDEr-D    needs 2 or more different reference texts (see --corpus)
+  SPICE-LLM  turned off (see --spice)
   BERTScore  no model (see --bert-dir)
 
 Run
   backend  claude-cli, 2.1.358 (Claude Code)
   model    claude-opus-5-6
-  usage    5 calls, 17045 input tokens, 1316 output tokens
+  usage    3 calls, 7052 input tokens, 664 output tokens
 ```
 
 With several cases, each case is a row, and the total, mean, median, and standard deviation follow.
+
+### Result
+
+`Result` gives the [exit code](#exit-codes) and every reason for it. With several cases, each reason starts with the id of its case, and cases that do not raise the exit code are left out.
+
+```
+Result: exit code 1
+  [db-pool/wrong] 1 of 5 facts contradicts the trusted text
+```
 
 ### Facts
 
@@ -98,7 +111,7 @@ Code compares `scope` and `recovered` if both texts have them, and the facts tha
 | ROUGE-L | 0 to 1 | beta = 1 |
 | METEOR | 0 to 1 | Matches words as written and in dictionary form (the stem in English), no synonyms |
 | CIDEr-D | 0 to 10 | Needs two or more different trusted texts, and changes with the set of them. Use it only for short texts: a difference of 20 words in length brings the score close to 0 |
-| SPICE-LLM | 0 to 1 | Claude extracts objects, attributes, and relations. Not comparable with the SPICE of the paper |
+| SPICE-LLM | 0 to 1 | Claude extracts objects, attributes, and relations. Not comparable with the SPICE of the paper. Off unless you pass `--spice`, because it needs one more LLM call for each text and does not tell wrong facts |
 | BERTScore | 0 to 1 | Needs a [model](#set-up-bertscore) and texts under 512 tokens. Unrelated texts still get about 0.7 |
 
 A score that cannot be computed is N/A with a reason, not 0.
@@ -111,7 +124,8 @@ The language decides how the texts are split into words. If either text has kana
 
 | Key | Content |
 |---|---|
-| `config` | Backend, model, dictionary, stemmer, and token usage |
+| `config` | Backend, model, dictionary, stemmer, `min_recall`, `min_precision`, and token usage |
+| `result` | `exit_code`, and `reasons` with the `reason` and, if it is about a case with an id, the `id` |
 | `cases[]` | `id`, `language` (`ja` or `en`), `counts`, `precision`, `recall`, `fact_f1`, `facts`, and `metrics` of each case |
 | `summary` | Total `counts`, number of cases `not_compared`, and statistics of each metric |
 
@@ -139,6 +153,7 @@ With several cases, the highest exit code wins. If some facts match, missing fac
 | `--backend` | `api` | `api` or `claude-cli` |
 | `--model` | `claude-opus-5-6` | Claude model that extracts and compares facts |
 | `--claude-bin` | `claude` | Path of the `claude` command, for `--backend claude-cli` |
+| `--spice` | false | Also compute SPICE-LLM. Cannot be used with `--no-llm` |
 | `--no-llm` | false | Send nothing to an LLM |
 | `--corpus` | trusted texts of the input | JSON Lines file whose `ref` texts set the weights of CIDEr-D |
 | `--bert-dir` | none | Directory of the model for BERTScore |
