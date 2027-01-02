@@ -39,6 +39,28 @@ To score many pairs, put them in a [JSON Lines file](#input).
 ./vaporator score --input testdata/cases.jsonl
 ```
 
+## How it works
+
+```mermaid
+flowchart TD
+    input["Trusted text and generated text"] --> extract["Claude extracts the facts of each text"]
+    input --> similarity["Compute the similarity metrics"]
+    extract --> code{"Can code compare the fact?"}
+    code -- "yes" --> compared["Code: match or contradiction"]
+    code -- "no" --> judge["Claude checks the fact against the whole other text:<br>match, contradiction, missing, or added"]
+    judge --> quotes["Code checks that the quotes are in the text"]
+    compared --> count["Count the results, and compute precision, recall, and F1"]
+    quotes --> count
+    count --> exit["Decide the exit code and its reasons"]
+    exit --> output["Output"]
+    similarity -- "does not affect the exit code" --> output
+```
+
+- Code can compare a fact if both texts write it in the same way, or if it is `scope` or `recovered` and both texts have it. If this covers every fact, Claude is not asked to compare.
+- A match does not end the run. The exit code is decided after every fact of every case has a result.
+- If an answer of Claude is invalid, for example because a quote is not in the text, vaporator asks again, with 3 attempts in total. If all fail, the facts of the case are not compared.
+- With `--no-llm`, only the similarity metrics run.
+
 ## Output
 
 ```
@@ -107,7 +129,7 @@ The quotes are passages of the trusted (`ref quote`) and the generated text (`hy
 
 Look at the contradictions first, because one contradiction among many matches still gives a high F1. Do not rank texts by F1 alone: a text with one wrong fact can get a higher F1 (0.933) than a right text that leaves three facts out (0.889). Compare the number of contradicted cases before F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
 
-Code compares `scope` and `recovered` if both texts have them, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs. If an answer of Claude is invalid, vaporator asks again, with 3 attempts in total.
+Claude extracts the facts and [compares most of them](#how-it-works), so results can change between runs.
 
 ### Similarity
 
