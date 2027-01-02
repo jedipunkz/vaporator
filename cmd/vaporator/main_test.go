@@ -61,8 +61,8 @@ func TestScore(t *testing.T) {
 	}{
 		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 2, right},
 		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 3, "[bad] 1 of 3 facts contradicts the trusted text"}, // the reference is the same, so it is sent once
-		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 2, right},                       // recall is 2/3
-		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 2, "[silent] recall 0.667 is under --min-recall 0.7"},
+		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 3, right},                       // recall is 2/3
+		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 3, "[silent] recall 0.667 is under --min-recall 0.7"},
 		{"no match", nothing, "", 0, 3, 1, 3, "[nothing] no fact of the trusted text matches"}, // precision is N/A
 		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 3, right},     // precision is 3/5
 		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 3, "[invented] precision 0.600 is under --min-precision 0.7"},

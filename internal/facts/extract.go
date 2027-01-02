@@ -126,8 +126,8 @@ type item struct {
 	value any
 }
 
-// items lists the facts of a text. scope and recovered are not there, because
-// code can compare them.
+// items lists the facts of a text, with scope and recovered in words that the
+// LLM can judge.
 func (f *Facts) items(prefix string) []item {
 	var out []item
 	add := func(field, fact string, value any) {
@@ -140,10 +140,24 @@ func (f *Facts) items(prefix string) []item {
 	}
 	text("target", f.Target)
 	text("cause", f.Cause)
+	if f.Scope != nil {
+		who := "some users"
+		if *f.Scope == "all" {
+			who = "all users"
+		}
+		add("scope", "the incident affected "+who, *f.Scope)
+	}
 	for _, q := range f.Values {
 		add("values", q.String(), q)
 	}
 	text("action", f.Action)
+	if f.Recovered != nil {
+		fact := "the system recovered"
+		if !*f.Recovered {
+			fact = "the system did not recover"
+		}
+		add("recovered", fact, *f.Recovered)
+	}
 	for _, s := range f.Others {
 		add("others", s, s)
 	}
@@ -151,9 +165,9 @@ func (f *Facts) items(prefix string) []item {
 }
 
 // Compare compares the facts of two texts. The LLM is asked only about facts
-// that are not written the same way in both.
+// that code cannot compare and that are not written the same way in both.
 func Compare(ctx context.Context, c *llm.Client, refText, hypText string, ref, hyp Facts) ([]Comparison, error) {
-	out := slices.Concat(exact("scope", ref.Scope, hyp.Scope), exact("recovered", ref.Recovered, hyp.Recovered))
+	out := slices.Concat(exact("scope", &ref.Scope, &hyp.Scope), exact("recovered", &ref.Recovered, &hyp.Recovered))
 	hyps := hyp.items("h")
 	var refs []item
 	for _, r := range ref.items("r") {
@@ -180,20 +194,19 @@ func Compare(ctx context.Context, c *llm.Client, refText, hypText string, ref, h
 	return out, nil
 }
 
-// exact compares a field that has a fixed set of values.
-func exact[T comparable](field string, ref, hyp *T) []Comparison {
-	switch {
-	case ref == nil && hyp == nil:
+// exact compares a field that has a fixed set of values and takes it out of the
+// facts. If only one side has the field, it stays for the LLM, because the
+// extraction can have overlooked it in the other text.
+func exact[T comparable](field string, ref, hyp **T) []Comparison {
+	if *ref == nil || *hyp == nil {
 		return nil
-	case ref == nil:
-		return []Comparison{{field, nil, *hyp, Added}}
-	case hyp == nil:
-		return []Comparison{{field, *ref, nil, Missing}}
-	case *ref == *hyp:
-		return []Comparison{{field, *ref, *hyp, Match}}
-	default:
-		return []Comparison{{field, *ref, *hyp, Contradiction}}
 	}
+	c := Comparison{field, **ref, **hyp, Contradiction}
+	if **ref == **hyp {
+		c.Result = Match
+	}
+	*ref, *hyp = nil, nil
+	return []Comparison{c}
 }
 
 func judge(ctx context.Context, c *llm.Client, refText, hypText string, refs, hyps []item) ([]Comparison, error) {

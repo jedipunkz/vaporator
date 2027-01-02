@@ -15,7 +15,8 @@ import (
 
 // TestAccuracy measures the comparison with a real LLM. The part of the id
 // after the slash says what is wrong with the generated text: nothing
-// (paraphrase), a contradiction (wrong) or a fact left out (missing).
+// (paraphrase), a contradiction (wrong), a fact left out (missing) or only a
+// fact too many (added). The log lists every fact that does not match.
 func TestAccuracy(t *testing.T) {
 	bin := os.Getenv("VAPORATOR_EVAL_CLAUDE")
 	if bin == "" {
@@ -35,7 +36,7 @@ func TestAccuracy(t *testing.T) {
 	}
 	client := llm.NewClient(b, 8)
 	t.Cleanup(func() { t.Logf("usage %+v", client.Usage()) })
-	for _, file := range []string{"cases.jsonl", "long.jsonl", "english.jsonl"} {
+	for _, file := range []string{"cases.jsonl", "long.jsonl", "english.jsonl", "hard.jsonl"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			cases, err := input.Cases("../../testdata/"+file, nil)
@@ -54,7 +55,7 @@ func TestAccuracy(t *testing.T) {
 						refs[c.Ref] = sync.OnceValues(func() (*facts.Facts, error) { return facts.Extract(ctx, client, c.Ref) })
 					}
 					ref := refs[c.Ref]
-					wg.Go(func() { got[i][run] = kind(ctx, client, c, ref) })
+					wg.Go(func() { got[i][run] = kind(ctx, t, client, c, ref) })
 				}
 			}
 			wg.Wait()
@@ -62,12 +63,19 @@ func TestAccuracy(t *testing.T) {
 			for i, c := range cases {
 				_, want, _ := strings.Cut(c.ID, "/")
 				want, _, _ = strings.Cut(want, "-")
+				// A paraphrase may give more detail, so an added fact is not an error there.
+				read := func(got string) string {
+					if want == "paraphrase" && got == "added" {
+						return want
+					}
+					return got
+				}
 				same := true
 				for _, g := range got[i] {
-					if g == want {
+					if read(g) == want {
 						right++
 					}
-					same = same && g == got[i][0]
+					same = same && read(g) == read(got[i][0])
 				}
 				if !same {
 					unstable++
@@ -80,7 +88,7 @@ func TestAccuracy(t *testing.T) {
 }
 
 // kind names the worst difference in the words of the ids.
-func kind(ctx context.Context, client *llm.Client, c input.Case, ref func() (*facts.Facts, error)) string {
+func kind(ctx context.Context, t *testing.T, client *llm.Client, c input.Case, ref func() (*facts.Facts, error)) string {
 	r, err := ref()
 	if err != nil {
 		return err.Error()
@@ -93,14 +101,18 @@ func kind(ctx context.Context, client *llm.Client, c input.Case, ref func() (*fa
 	if err != nil {
 		return err.Error()
 	}
-	worst := "paraphrase"
 	for _, x := range cs {
-		switch x.Result {
-		case facts.Contradiction:
-			return "wrong"
-		case facts.Missing:
-			worst = "missing"
+		if x.Result != facts.Match {
+			t.Logf("%s: %s %s: ref %v, hyp %v", c.ID, x.Result, x.Field, x.Ref, x.Hyp)
 		}
 	}
-	return worst
+	switch n := facts.Count(cs); {
+	case n.Contradiction > 0:
+		return "wrong"
+	case n.Missing > 0:
+		return "missing"
+	case n.Added > 0:
+		return "added"
+	}
+	return "paraphrase"
 }
