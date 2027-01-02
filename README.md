@@ -64,7 +64,7 @@ Run
   usage    3 calls, 7052 input tokens, 664 output tokens
 ```
 
-With several cases, each case is a row, and the total, mean, median, and standard deviation follow.
+With several cases, each case is a row. Below them are the total, the number of cases with a contradiction (`contradicted`, out of the cases whose facts were compared), and the mean, median, and standard deviation.
 
 ### Result
 
@@ -99,7 +99,7 @@ Differences
     ref  "raised the pool limit"
 ```
 
-Look at the contradictions first, because one contradiction among many matches still gives a high F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
+Look at the contradictions first, because one contradiction among many matches still gives a high F1. Do not rank texts by F1 alone: a text with one wrong fact can get a higher F1 (0.933) than a right text that leaves three facts out (0.889). Compare the number of contradicted cases before F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
 
 Code compares `scope` and `recovered` if both texts have them, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs. If an answer of Claude is invalid, vaporator asks again, with 3 attempts in total.
 
@@ -127,7 +127,7 @@ The language decides how the texts are split into words. If either text has kana
 | `config` | Backend, model, dictionary, stemmer, `min_recall`, `min_precision`, and token usage |
 | `result` | `exit_code`, and `reasons` with the `reason` and, if it is about a case with an id, the `id` |
 | `cases[]` | `id`, `language` (`ja` or `en`), `counts`, `precision`, `recall`, `fact_f1`, `facts`, and `metrics` of each case |
-| `summary` | Total `counts`, number of cases `not_compared`, and statistics of each metric |
+| `summary` | Total `counts`, number of cases with a contradiction (`contradicted`), number of cases `not_compared`, and statistics of each metric |
 
 Each score is an object with `score`, `max`, and, if `score` is `null`, `reason`. `counts` and `facts` are `null` if the facts could not be compared.
 

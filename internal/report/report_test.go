@@ -108,3 +108,34 @@ func TestJudge(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestContradictedCases(t *testing.T) {
+	v := func(x float64) score.Value { return score.Value{Score: &x} }
+	wrong := facts.Comparison{Field: "cause", Ref: "x", Hyp: "y", Result: facts.Contradiction}
+	match := facts.Comparison{Field: "target", Ref: "x", Hyp: "x", Result: facts.Match}
+	rs := []score.Result{
+		{ID: "right", Precision: v(1), Recall: v(1), FactF1: v(1), Facts: []facts.Comparison{match}},
+		{ID: "wrong", Precision: v(0), Recall: v(0), FactF1: v(0), Facts: []facts.Comparison{wrong, wrong}},
+		{ID: "failed"},
+	}
+	var b strings.Builder
+	if err := Table(&b, Config{Backend: "api"}, rs); err != nil {
+		t.Fatal(err)
+	}
+	// Two contradictions in one case are one case, and the failed case is not counted.
+	want := `
+  total             1              2        0      0
+  contradicted                   1/2
+  mean                                                    0.500   0.500  0.500
+`
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+	b.Reset()
+	if err := JSON(&b, Config{Backend: "api"}, rs); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"contradicted": 1,`) {
+		t.Errorf("no number of contradicted cases in\n%s", b.String())
+	}
+}
