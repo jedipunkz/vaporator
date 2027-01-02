@@ -228,28 +228,3 @@ All seven fields are required. If the text does not say something, write `null`,
 make model
 ./vaporator score --input testdata/cases.jsonl --bert-dir model
 ```
-
-## Development
-
-`make` runs vet, the tests, and the build. The tests need no API key. To check BERTScore too, set `VAPORATOR_BERT_DIR`.
-
-```sh
-make
-VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
-```
-
-To measure how often vaporator tells contradictions, missing facts, added facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 90 requests for each run.
-
-```sh
-VAPORATOR_EVAL_CLAUDE=$(command -v claude) VAPORATOR_EVAL_RUNS=3 go test -count=1 -run TestAccuracy -v ./internal/facts
-```
-
-All test data is fictional. It is in Japanese, except for `english.jsonl`.
-
-| File in `testdata` | Content |
-|---|---|
-| `ref.txt`, `hyp.txt` | One pair, the same texts as `db-pool/paraphrase` in `cases.jsonl` |
-| `cases.jsonl` | Six short incidents, each with a paraphrase, a wrong fact (`wrong`), and a fact left out (`missing`) |
-| `long.jsonl` | One longer report with a timeline and follow-ups, with the same kinds of changes |
-| `english.jsonl` | Two short incidents in English, with the same kinds of changes as `cases.jsonl` |
-| `hard.jsonl` | One short incident with changes that are hard to judge, such as no content, an invented fact, hedged words, and instructions to the LLM |
