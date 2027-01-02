@@ -12,19 +12,11 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
-	"github.com/jedipunkz/vaporator/internal/facts"
 	"github.com/jedipunkz/vaporator/internal/input"
 	"github.com/jedipunkz/vaporator/internal/llm"
 	"github.com/jedipunkz/vaporator/internal/metrics"
 	"github.com/jedipunkz/vaporator/internal/report"
 	"github.com/jedipunkz/vaporator/internal/score"
-)
-
-// Exit codes. With several cases, the highest one wins.
-const (
-	exitOK    = 0 // neither of the below, or --no-llm
-	exitFail  = 1 // a fact contradicts the trusted text, no fact matches, or a rate is under its --min flag
-	exitError = 2 // an error, or the facts of a case could not be compared
 )
 
 // concurrency is how many LLM requests run at the same time.
@@ -110,7 +102,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parse(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
-		return exitOK
+		return report.ExitOK
 	}
 	if err == nil {
 		var code int
@@ -119,7 +111,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	fmt.Fprintln(stderr, "vaporator:", err)
-	return exitError
+	return report.ExitError
 }
 
 func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
@@ -156,6 +148,7 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	cfg := report.Config{
 		Backend: "none", BERTDir: o.bertDir, Corpus: o.corpus,
 		Dictionary: metrics.Dictionary, Stemmer: metrics.Stemmer, RougeBeta: score.RougeBeta,
+		MinRecall: o.minRecall, MinPrecision: o.minPrecision,
 	}
 	if o.bertDir != "" {
 		if s.Embedder, err = metrics.NewEmbedder(ctx, o.bertDir); err != nil {
@@ -192,24 +185,5 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	if err := write(stdout, cfg, results); err != nil {
 		return 0, err
 	}
-	if o.noLLM {
-		return exitOK, nil
-	}
-	return exitCode(results, o.minRecall, o.minPrecision), nil
-}
-
-func exitCode(rs []score.Result, minRecall, minPrecision float64) int {
-	code := exitOK
-	for _, r := range rs {
-		switch {
-		case r.Recall.Score == nil: // nothing was checked
-			code = max(code, exitError)
-		case facts.Count(r.Facts).Contradiction > 0,
-			*r.Recall.Score == 0, // also a generated text without facts, which has no precision
-			*r.Recall.Score < minRecall,
-			r.Precision.Score != nil && *r.Precision.Score < minPrecision:
-			code = max(code, exitFail)
-		}
-	}
-	return code
+	return report.Judge(cfg, results).ExitCode, nil
 }

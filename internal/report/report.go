@@ -27,6 +27,8 @@ type Config struct {
 	Dictionary     string    `json:"dictionary"` // for Japanese
 	Stemmer        string    `json:"stemmer"`    // for English
 	RougeBeta      float64   `json:"rouge_beta"`
+	MinRecall      float64   `json:"min_recall"`
+	MinPrecision   float64   `json:"min_precision"`
 	Usage          llm.Usage `json:"usage"`
 }
 
@@ -121,13 +123,14 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 	}
 	out := struct {
 		Config  Config   `json:"config"`
+		Result  Outcome  `json:"result"`
 		Cases   []result `json:"cases"`
 		Summary struct {
 			Counts      facts.Counts     `json:"counts"`
 			NotCompared int              `json:"not_compared"`
 			Metrics     map[string]Stats `json:"metrics"`
 		} `json:"summary"`
-	}{Config: cfg}
+	}{Config: cfg, Result: Judge(cfg, rs)}
 	for _, r := range rs {
 		c := result{
 			ID: r.ID, Language: r.Language, Precision: r.Precision, Recall: r.Recall, FactF1: r.FactF1,
@@ -152,10 +155,12 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 	return e.Encode(out)
 }
 
-// Table prints one section per question: what the facts say, which differ, how
-// close the texts are, what is not available and how the scores were made.
+// Table prints one section per question: why the exit code is what it is, what
+// the facts say, which differ, how close the texts are, what is not available
+// and how the scores were made.
 func Table(w io.Writer, cfg Config, rs []score.Result) error {
 	var b strings.Builder
+	outcome(&b, Judge(cfg, rs))
 	cols := columns(rs)
 	rates, metrics := cols[:3], cols[3:]
 

@@ -42,6 +42,9 @@ To score many pairs, put them in a [JSON Lines file](#input).
 ## Output
 
 ```
+Result: exit code 0
+  no extracted fact contradicts the trusted text, but this does not prove that the whole text is right
+
 Facts
   match  contradiction  missing  added  precision  recall     F1
       5              0        0      0      1.000   1.000  1.000
@@ -62,6 +65,15 @@ Run
 ```
 
 With several cases, each case is a row, and the total, mean, median, and standard deviation follow.
+
+### Result
+
+`Result` gives the [exit code](#exit-codes) and every reason for it. With several cases, each reason starts with the id of its case, and cases that do not raise the exit code are left out.
+
+```
+Result: exit code 1
+  [db-pool/wrong] 1 of 5 facts contradicts the trusted text
+```
 
 ### Facts
 
@@ -112,7 +124,8 @@ The language decides how the texts are split into words. If either text has kana
 
 | Key | Content |
 |---|---|
-| `config` | Backend, model, dictionary, stemmer, and token usage |
+| `config` | Backend, model, dictionary, stemmer, `min_recall`, `min_precision`, and token usage |
+| `result` | `exit_code`, and `reasons` with the `reason` and, if it is about a case with an id, the `id` |
 | `cases[]` | `id`, `language` (`ja` or `en`), `counts`, `precision`, `recall`, `fact_f1`, `facts`, and `metrics` of each case |
 | `summary` | Total `counts`, number of cases `not_compared`, and statistics of each metric |
 

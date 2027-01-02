@@ -47,6 +47,8 @@ func TestScore(t *testing.T) {
 	silent := `{"id":"silent","ref":"The API recovered.","hyp":"The API failed, silent."}`
 	nothing := `{"id":"nothing","ref":"The API recovered.","hyp":"Cannot summarize, nothing to say."}`
 	invented := `{"id":"invented","ref":"The API recovered.","hyp":"The API works, invented."}`
+	empty := `{"id":"empty","ref":"There is nothing.","hyp":"Nothing, nothing."}`
+	const right = "[] no extracted fact contradicts the trusted text, but this does not prove that the whole text is right"
 	broken := `{"id":"broken","ref":"The DB failed.","hyp":"crash"}`
 	for _, tt := range []struct {
 		name, in string
@@ -55,16 +57,18 @@ func TestScore(t *testing.T) {
 		facts    int
 		code     int
 		calls    int
+		reasons  string
 	}{
-		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 2},
-		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 3},                       // the reference is the same, so it is sent once
-		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 2}, // recall is 2/3
-		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 2},
-		{"no match", nothing, "", 0, 3, 1, 3},                                       // precision is N/A
-		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 3}, // precision is 3/5
-		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 3},
-		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 4},
-		{"SPICE-LLM", good, "--spice", 3, 3, 0, 4},
+		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 2, right},
+		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 3, "[bad] 1 of 3 facts contradicts the trusted text"}, // the reference is the same, so it is sent once
+		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 2, right},                       // recall is 2/3
+		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 2, "[silent] recall 0.667 is under --min-recall 0.7"},
+		{"no match", nothing, "", 0, 3, 1, 3, "[nothing] no fact of the trusted text matches"}, // precision is N/A
+		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 3, right},     // precision is 3/5
+		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 3, "[invented] precision 0.600 is under --min-precision 0.7"},
+		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 4, "[broken] facts were not compared: | [bad] 1 of 3 facts contradicts the trusted text"},
+		{"no facts in either text", empty, "", 0, 0, 2, 2, "[empty] the trusted text has no facts"},
+		{"SPICE-LLM", good, "--spice", 3, 3, 0, 4, right},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Remove(log)
@@ -74,7 +78,11 @@ func TestScore(t *testing.T) {
 			}
 			var v struct {
 				Config struct{ Backend, Model string }
-				Cases  []struct {
+				Result struct {
+					Code    int `json:"exit_code"`
+					Reasons []struct{ ID, Reason string }
+				}
+				Cases []struct {
 					Counts  struct{ Match int }
 					Facts   []any
 					Metrics map[string]struct {
@@ -88,6 +96,17 @@ func TestScore(t *testing.T) {
 			}
 			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != tt.facts || c.Counts.Match != tt.match || len(c.Metrics) != 6 {
 				t.Errorf("%d facts, %d matches and %d metrics", len(c.Facts), c.Counts.Match, len(c.Metrics))
+			}
+			// The text of an error is not part of want.
+			want := strings.Split(tt.reasons, " | ")
+			if v.Result.Code != code || len(v.Result.Reasons) != len(want) {
+				t.Errorf("result %+v, want %d and %q", v.Result, code, want)
+			} else {
+				for i, r := range v.Result.Reasons {
+					if got := "[" + r.ID + "] " + r.Reason; !strings.HasPrefix(got, want[i]) {
+						t.Errorf("reason %q, want %q", got, want[i])
+					}
+				}
 			}
 			spice := v.Cases[len(v.Cases)-1].Metrics["spice_llm"]
 			if on := strings.Contains(tt.flags, "--spice"); on != (spice.Score != nil) || on == strings.Contains(spice.Reason, "--spice") {
@@ -107,7 +126,7 @@ func TestNoLLMOnePair(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ := vaporator(t, "The API went down.", "--ref", ref, "--hyp", "-", "--no-llm")
-	if code != 0 || !strings.Contains(out, "\n  1.000 ") || !strings.Contains(out, "CIDEr-D    needs 2") || !strings.Contains(out, "Facts      turned off by --no-llm") {
+	if code != 0 || !strings.HasPrefix(out, "Result: exit code 0\n  facts were not compared, because of --no-llm\n\n") || !strings.Contains(out, "\n  1.000 ") || !strings.Contains(out, "CIDEr-D    needs 2") || !strings.Contains(out, "Facts      turned off by --no-llm") {
 		t.Errorf("code %d\n%s", code, out)
 	}
 }

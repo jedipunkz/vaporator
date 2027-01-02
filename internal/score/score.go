@@ -150,6 +150,9 @@ func (r *run) compareFacts(ctx context.Context, c input.Case, res *Result) {
 		return
 	}
 	res.Facts = cs
+	if cs == nil { // compared, but neither text has facts
+		res.Facts = []facts.Comparison{}
+	}
 	rate := func(v *float64, reason string) Value {
 		if v == nil {
 			return none(reason, 1)
