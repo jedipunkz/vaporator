@@ -3,6 +3,7 @@ package facts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -67,18 +68,17 @@ var extractSchema = map[string]any{
 // Extract asks the LLM for the facts of one text.
 func Extract(ctx context.Context, c *llm.Client, text string) (*Facts, error) {
 	var f Facts
-	err := c.Ask(ctx, llm.Request{System: extractPrompt, Input: text, Schema: extractSchema}, &f)
-	if err != nil {
-		return nil, err
-	}
-	// An empty string says nothing, so it is the same as null.
-	for _, p := range []**string{&f.Target, &f.Cause, &f.Action} {
-		if *p != nil && strings.TrimSpace(**p) == "" {
-			*p = nil
+	check := func() error {
+		// An empty string says nothing, so it is the same as null.
+		for _, p := range []**string{&f.Target, &f.Cause, &f.Action} {
+			if *p != nil && strings.TrimSpace(**p) == "" {
+				*p = nil
+			}
 		}
+		return f.check()
 	}
-	if err := f.check(); err != nil {
-		return nil, &llm.SchemaError{Reason: err.Error()}
+	if err := c.Ask(ctx, llm.Request{System: extractPrompt, Input: text, Schema: extractSchema, Check: check}, &f); err != nil {
+		return nil, err
 	}
 	return &f, nil
 }
@@ -206,23 +206,27 @@ func judge(ctx context.Context, c *llm.Client, refText, hypText string, refs, hy
 	}
 	type judgment struct{ ID, Result, Counterpart string }
 	var answer struct{ Judgments []judgment }
-	if err := c.Ask(ctx, llm.Request{System: judgePrompt, Input: string(in), Schema: judgeSchema}, &answer); err != nil {
+	var byID map[string]judgment
+	check := func() error {
+		byID = map[string]judgment{}
+		for _, j := range answer.Judgments {
+			if !slices.Contains(judgeResults, j.Result) {
+				return fmt.Errorf("result of fact %s is %q, want one of %v", j.ID, j.Result, judgeResults)
+			}
+			byID[j.ID] = j
+		}
+		if len(answer.Judgments) != len(refs)+len(hyps) {
+			return fmt.Errorf("%d judgments for %d facts", len(answer.Judgments), len(refs)+len(hyps))
+		}
+		for _, it := range slices.Concat(refs, hyps) {
+			if _, ok := byID[it.ID]; !ok {
+				return errors.New("no judgment for fact " + it.ID)
+			}
+		}
+		return nil
+	}
+	if err := c.Ask(ctx, llm.Request{System: judgePrompt, Input: string(in), Schema: judgeSchema, Check: check}, &answer); err != nil {
 		return nil, err
-	}
-	byID := map[string]judgment{}
-	for _, j := range answer.Judgments {
-		if !slices.Contains(judgeResults, j.Result) {
-			return nil, &llm.SchemaError{Reason: fmt.Sprintf("result of fact %s is %q, want one of %v", j.ID, j.Result, judgeResults)}
-		}
-		byID[j.ID] = j
-	}
-	if len(answer.Judgments) != len(refs)+len(hyps) {
-		return nil, &llm.SchemaError{Reason: fmt.Sprintf("%d judgments for %d facts", len(answer.Judgments), len(refs)+len(hyps))}
-	}
-	for _, it := range slices.Concat(refs, hyps) {
-		if _, ok := byID[it.ID]; !ok {
-			return nil, &llm.SchemaError{Reason: "no judgment for fact " + it.ID}
-		}
 	}
 
 	result := func(id string, absent Result) Result {

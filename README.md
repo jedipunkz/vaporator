@@ -88,7 +88,7 @@ Differences
 
 Look at the contradictions first, because one contradiction among many matches still gives a high F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
 
-Code compares `scope`, `recovered`, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs.
+Code compares `scope`, `recovered`, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs. If an answer of Claude is invalid, vaporator asks again, with 3 attempts in total.
 
 ### Similarity
 
