@@ -50,8 +50,10 @@ func TestCompare(t *testing.T) {
 		{"same", "", "", "", Counts{Match: 6}, 1, 1},
 		{"width and spaces do not count", "payment API", "PAYMENT\uff21\uff30\uff29", "", Counts{Match: 6}, 1, 1},
 		{"not recovered", "true", "false", "", Counts{Match: 5, Contradiction: 1}, 5.0 / 6, 5.0 / 6},
-		{"no word on recovery", "true", "null", "", Counts{Match: 5, Missing: 1}, 1, 5.0 / 6},
-		{"scope added", `"scope":null`, `"scope":"all"`, "", Counts{Match: 6, Added: 1}, 6.0 / 7, 1},
+		{"no word on recovery", "true", "null", `{"id":"r5","result":"absent","counterpart":""}`, Counts{Match: 5, Missing: 1}, 1, 5.0 / 6},
+		{"recovery overlooked", "true", "null", `{"id":"r5","result":"match","counterpart":""}`, Counts{Match: 6}, 1, 1},
+		{"scope added", `"scope":null`, `"scope":"all"`, `{"id":"h3","result":"absent","counterpart":""}`, Counts{Match: 6, Added: 1}, 6.0 / 7, 1},
+		{"scope overlooked", `"scope":null`, `"scope":"all"`, `{"id":"h3","result":"match","counterpart":""}`, Counts{Match: 7}, 1, 1},
 		{"paraphrase", "payment API", "API for payments", strings.ReplaceAll(paired, "RESULT", "match"), Counts{Match: 6}, 1, 1},
 		{"other target", "payment API", "login API", strings.ReplaceAll(paired, "RESULT", "contradiction"), Counts{Match: 5, Contradiction: 1}, 5.0 / 6, 5.0 / 6},
 		{
@@ -83,6 +85,43 @@ func TestCompare(t *testing.T) {
 				t.Errorf("precision %v, recall %v, want %v, %v", *p, *r, tt.precision, tt.recall)
 			}
 		})
+	}
+}
+
+// recorder keeps the input of the last request.
+type recorder struct {
+	answer
+	input string
+}
+
+func (r *recorder) Generate(ctx context.Context, req llm.Request) (json.RawMessage, llm.Usage, error) {
+	r.input = req.Input
+	return r.answer.Generate(ctx, req)
+}
+
+func TestOneSidedFieldsAreJudgedInWords(t *testing.T) {
+	for _, tt := range []struct {
+		field, value, fact string
+		want               any
+	}{
+		{"scope", `"all"`, "the incident affected all users", "all"},
+		{"scope", `"partial"`, "the incident affected some users", "partial"},
+		{"recovered", "true", "the system recovered", true},
+		{"recovered", "false", "the system did not recover", false},
+	} {
+		none := `{"target":null,"cause":null,"scope":null,"values":[],"action":null,"recovered":null,"others":[]}`
+		one := parse(t, strings.Replace(none, `"`+tt.field+`":null`, `"`+tt.field+`":`+tt.value, 1))
+		b := &recorder{answer: answer{t, `{"id":"r1","result":"absent","counterpart":""}`}}
+		cs, err := Compare(t.Context(), llm.NewClient(b, 1), "", "", one, parse(t, none))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.input, `"fact":"`+tt.fact+`"`) {
+			t.Errorf("no %q in %s", tt.fact, b.input)
+		}
+		if len(cs) != 1 || cs[0] != (Comparison{Field: tt.field, Ref: tt.want, Result: Missing}) {
+			t.Errorf("got %v", cs)
+		}
 	}
 }
 

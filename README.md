@@ -88,7 +88,7 @@ Differences
 
 Look at the contradictions first, because one contradiction among many matches still gives a high F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
 
-Code compares `scope`, `recovered`, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs. If an answer of Claude is invalid, vaporator asks again, with 3 attempts in total.
+Code compares `scope` and `recovered` if both texts have them, and the facts that both texts write in the same way. Claude checks each other fact against the whole other text, so results can change between runs. If an answer of Claude is invalid, vaporator asks again, with 3 attempts in total.
 
 ### Similarity
 
@@ -193,7 +193,7 @@ make
 VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
 ```
 
-To measure how often vaporator tells contradictions, missing facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 75 requests for each run.
+To measure how often vaporator tells contradictions, missing facts, added facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 95 requests for each run.
 
 ```sh
 VAPORATOR_EVAL_CLAUDE=$(command -v claude) VAPORATOR_EVAL_RUNS=3 go test -count=1 -run TestAccuracy -v ./internal/facts
@@ -207,3 +207,4 @@ All test data is fictional. It is in Japanese, except for `english.jsonl`.
 | `cases.jsonl` | Six short incidents, each with a paraphrase, a wrong fact (`wrong`), and a fact left out (`missing`) |
 | `long.jsonl` | One longer report with a timeline and follow-ups, with the same kinds of changes |
 | `english.jsonl` | Two short incidents in English, with the same kinds of changes as `cases.jsonl` |
+| `hard.jsonl` | One short incident with changes that are hard to judge, such as no content, an invented fact, hedged words, and instructions to the LLM |
