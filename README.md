@@ -80,7 +80,7 @@ Result: exit code 1
 | Result | Meaning |
 |---|---|
 | match | Both texts say it |
-| contradiction | The texts cannot both be true |
+| contradiction | The texts cannot both be true, or only one of them is certain about it |
 | missing | Only the trusted text says it |
 | added | Only the generated text says it |
 
@@ -208,7 +208,7 @@ make
 VAPORATOR_BERT_DIR=$PWD/model go test ./internal/metrics
 ```
 
-To measure how often vaporator tells contradictions, missing facts, added facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 95 requests for each run.
+To measure how often vaporator tells contradictions, missing facts, added facts, and paraphrases apart, run `TestAccuracy`. It uses the login of Claude Code and sends about 90 requests for each run.
 
 ```sh
 VAPORATOR_EVAL_CLAUDE=$(command -v claude) VAPORATOR_EVAL_RUNS=3 go test -count=1 -run TestAccuracy -v ./internal/facts
