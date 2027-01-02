@@ -274,11 +274,24 @@ func differences(b *strings.Builder, rs []score.Result) {
 					continue
 				}
 				fmt.Fprintf(&out, "  %s%s: %s\n", id, f.Result, f.Field)
+				var rows [][2]string
 				if f.Ref != nil {
-					fmt.Fprintf(&out, "    ref  %s\n", text(f.Ref))
+					rows = append(rows, [2]string{"ref", text(f.Ref)})
 				}
 				if f.Hyp != nil {
-					fmt.Fprintf(&out, "    hyp  %s\n", text(f.Hyp))
+					rows = append(rows, [2]string{"hyp", text(f.Hyp)})
+				}
+				// Only a contradiction has quotes here. They show what a fact
+				// contradicts, also if the other text has no such fact.
+				width := 3
+				if f.RefQuote != "" {
+					rows, width = append(rows, [2]string{"ref quote", text(f.RefQuote)}), 9
+				}
+				if f.HypQuote != "" {
+					rows, width = append(rows, [2]string{"hyp quote", text(f.HypQuote)}), 9
+				}
+				for _, row := range rows {
+					fmt.Fprintf(&out, "    %-*s  %s\n", width, row[0], row[1])
 				}
 			}
 		}

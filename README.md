@@ -93,11 +93,15 @@ If facts do not match, a `Differences` section lists them.
 ```
 Differences
   contradiction: others
-    ref  "detected at 14:09"
-    hyp  "detected at 14:29"
+    ref        "detected at 14:09"
+    hyp        "detected at 14:29"
+    ref quote  "An alert detected it at 14:09."
+    hyp quote  "It was detected at 14:29."
   missing: action
     ref  "raised the pool limit"
 ```
+
+The quotes are passages of the trusted (`ref quote`) and the generated text (`hyp quote`) that show the contradiction. vaporator checks that each quote really is in the text. A contradiction that code found has no quotes.
 
 Look at the contradictions first, because one contradiction among many matches still gives a high F1. Do not rank texts by F1 alone: a text with one wrong fact can get a higher F1 (0.933) than a right text that leaves three facts out (0.889). Compare the number of contradicted cases before F1. The numbers cover only the facts that were extracted. They do not prove that the whole text is right.
 
@@ -130,6 +134,8 @@ The language decides how the texts are split into words. If either text has kana
 | `summary` | Total `counts`, number of cases with a contradiction (`contradicted`), number of cases `not_compared`, and statistics of each metric |
 
 Each score is an object with `score`, `max`, and, if `score` is `null`, `reason`. `counts` and `facts` are `null` if the facts could not be compared.
+
+Each item of `facts` has `field`, `ref`, `hyp`, and `result`. If Claude found a match or a contradiction, `ref_quote` or `hyp_quote` has the passage that shows it.
 
 ### Exit codes
 
