@@ -43,16 +43,14 @@ To score many pairs, put them in a [JSON Lines file](#input).
 
 ```mermaid
 flowchart TD
-    input["Trusted text and generated text"] --> extract["Claude extracts the facts of each text"]
-    input --> similarity["Compute the similarity metrics"]
-    extract --> code{"Can code compare the fact?"}
-    code -- "yes" --> compared["Code: match or contradiction"]
-    code -- "no" --> judge["Claude checks the fact against the whole other text:<br>match, contradiction, missing, or added"]
-    judge --> quotes["Code checks that the quotes are in the text"]
-    compared --> count["Count the results, and compute precision, recall, and F1"]
-    quotes --> count
-    count --> exit["Decide the exit code and its reasons"]
-    exit --> output["Output"]
+    input["Trusted text and generated text"] --> extract["Claude extracts the facts"]
+    input --> similarity["Similarity metrics"]
+    extract --> code{"Can code<br>compare it?"}
+    code -- "yes" --> compared["Code compares the two facts"]
+    code -- "no" --> judge["Claude checks the fact against the other text,<br>and code checks the quotes"]
+    compared --> count["Counts, rates, and exit code"]
+    judge --> count
+    count --> output["Output"]
     similarity -- "does not affect the exit code" --> output
 ```
 
