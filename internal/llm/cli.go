@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -64,7 +63,7 @@ func (c *CLI) Generate(ctx context.Context, req Request) (json.RawMessage, Usage
 		return nil, Usage{}, fmt.Errorf("claude: %w", ctx.Err())
 	}
 	raw, usage, err := parseCLI(out, req.Schema)
-	if _, ok := errors.AsType[*SchemaError](err); runErr != nil && !ok {
+	if runErr != nil {
 		if err == nil {
 			return nil, usage, fmt.Errorf("claude: %w: %s", runErr, strings.TrimSpace(stderr.String()))
 		}
@@ -91,11 +90,10 @@ func parseCLI(out []byte, schema map[string]any) (json.RawMessage, Usage, error)
 	}
 	u := res.Usage
 	usage := Usage{Calls: 1, Input: u.Input + u.CacheCreation + u.CacheRead, Output: u.Output}
-	if res.Subtype == "error_max_structured_output_retries" {
-		return nil, usage, &SchemaError{Reason: res.Subtype}
-	}
 	if res.IsError || res.Subtype != "success" {
-		// Result has the message for the user, such as a missing login.
+		// Result has the message for the user, such as a missing login. An
+		// answer that never matched the schema also ends here and not in a
+		// SchemaError, because the command has already asked several times.
 		return nil, usage, fmt.Errorf("claude failed (%s): %s", res.Subtype, res.Result)
 	}
 	if err := checkRequired(res.Output, schema); err != nil {

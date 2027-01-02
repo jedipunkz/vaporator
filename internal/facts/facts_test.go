@@ -97,6 +97,32 @@ func TestCompareRejectsBadJudgments(t *testing.T) {
 	}
 }
 
+// answers is an LLM that gives one answer after the other.
+type answers []string
+
+func (a *answers) Version() string { return "" }
+
+func (a *answers) Generate(context.Context, llm.Request) (json.RawMessage, llm.Usage, error) {
+	next := (*a)[0]
+	*a = (*a)[1:]
+	return json.RawMessage(next), llm.Usage{Calls: 1}, nil
+}
+
+func TestInvalidAnswersAreRetried(t *testing.T) {
+	c := llm.NewClient(&answers{strings.Replace(pool, `"percent"`, `"%"`, 1), pool}, 1)
+	f, err := Extract(t.Context(), c, "")
+	if err != nil || f.Values[0].Unit != "percent" {
+		t.Errorf("got %v %v", f, err)
+	}
+
+	r1 := `{"id":"r1","result":"match","counterpart":"h1"}`
+	c = llm.NewClient(&answers{`{"judgments":[` + r1 + `]}`, `{"judgments":[` + r1 + `,{"id":"h1","result":"match","counterpart":"r1"}]}`}, 1)
+	cs, err := Compare(t.Context(), c, "", "", parse(t, pool), parse(t, strings.Replace(pool, "payment API", "API for payments", 1)))
+	if err != nil || Count(cs) != (Counts{Match: 6}) || c.Usage().Calls != 2 {
+		t.Errorf("got %v %v after %d calls", cs, err, c.Usage().Calls)
+	}
+}
+
 func TestRates(t *testing.T) {
 	if p, r, f1 := Rates(nil); p != nil || r != nil || f1 != nil {
 		t.Error("no facts have a rate")
