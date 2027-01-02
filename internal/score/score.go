@@ -44,6 +44,7 @@ type Result struct {
 type Scorer struct {
 	Tokenizer *metrics.Tokenizer
 	LLM       *llm.Client
+	SPICE     bool // also ask the LLM for the graphs of SPICE-LLM
 	Embedder  *metrics.Embedder
 }
 
@@ -164,6 +165,9 @@ func (r *run) compareFacts(ctx context.Context, c input.Case, res *Result) {
 func (r *run) spice(ctx context.Context, c input.Case, lang metrics.Language) Value {
 	if r.LLM == nil {
 		return none(noLLM, 1)
+	}
+	if !r.SPICE {
+		return none("turned off (see --spice)", 1)
 	}
 	extract := func(text string) func() (*spice.Graph, error) {
 		return func() (*spice.Graph, error) {

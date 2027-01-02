@@ -48,7 +48,7 @@ type options struct {
 	model, backend, claudeBin       string
 	bertDir                         string
 	minRecall, minPrecision         float64
-	noLLM                           bool
+	noLLM, spice                    bool
 }
 
 func parse(args []string, stderr io.Writer) (options, error) {
@@ -71,6 +71,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.Float64Var(&o.minRecall, "min-recall", 0, "exit with 1 if a generated text has less than this share (0 to 1) of the facts of the trusted text")
 	fs.Float64Var(&o.minPrecision, "min-precision", 0, "exit with 1 if less than this share (0 to 1) of the facts of a generated text match")
 	fs.BoolVar(&o.noLLM, "no-llm", false, "send nothing to an LLM: no facts and no SPICE-LLM")
+	fs.BoolVar(&o.spice, "spice", false, "also compute SPICE-LLM, which needs one more LLM call for each text")
 	if len(args) == 0 || args[0] != "score" {
 		fs.Usage()
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
@@ -94,8 +95,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 		return o, fmt.Errorf("unknown --format %q", o.format)
 	case o.backend != "api" && o.backend != "claude-cli":
 		return o, fmt.Errorf("unknown --backend %q", o.backend)
-	case o.noLLM && (set["model"] || set["backend"] || set["claude-bin"] || set["min-recall"] || set["min-precision"]):
-		return o, errors.New("--no-llm cannot be used with --model, --backend, --claude-bin, --min-recall or --min-precision")
+	case o.noLLM && (set["model"] || set["backend"] || set["claude-bin"] || set["min-recall"] || set["min-precision"] || o.spice):
+		return o, errors.New("--no-llm cannot be used with --model, --backend, --claude-bin, --min-recall, --min-precision or --spice")
 	case !(o.minRecall >= 0 && o.minRecall <= 1): // also NaN
 		return o, errors.New("--min-recall has to be from 0 to 1")
 	case !(o.minPrecision >= 0 && o.minPrecision <= 1):
@@ -151,7 +152,7 @@ func runScore(ctx context.Context, o options, stdin io.Reader, stdout, stderr io
 	if err != nil {
 		return 0, err
 	}
-	s := score.Scorer{Tokenizer: tok}
+	s := score.Scorer{Tokenizer: tok, SPICE: o.spice}
 	cfg := report.Config{
 		Backend: "none", BERTDir: o.bertDir, Corpus: o.corpus,
 		Dictionary: metrics.Dictionary, Stemmer: metrics.Stemmer, RougeBeta: score.RougeBeta,

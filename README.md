@@ -48,16 +48,17 @@ Facts
 
 Similarity (does not affect the exit code)
    BLEU  ROUGE-L  METEOR  CIDEr-D  SPICE-LLM  BERTScore
-  0.114    0.387   0.456      N/A      0.148        N/A
+  0.114    0.387   0.456      N/A        N/A        N/A
 
 Not available
   CIDEr-D    needs 2 or more different reference texts (see --corpus)
+  SPICE-LLM  turned off (see --spice)
   BERTScore  no model (see --bert-dir)
 
 Run
   backend  claude-cli, 2.1.358 (Claude Code)
   model    claude-opus-5-6
-  usage    5 calls, 17045 input tokens, 1316 output tokens
+  usage    3 calls, 7052 input tokens, 664 output tokens
 ```
 
 With several cases, each case is a row, and the total, mean, median, and standard deviation follow.
@@ -98,7 +99,7 @@ Code compares `scope`, `recovered`, and the facts that both texts write in the s
 | ROUGE-L | 0 to 1 | beta = 1 |
 | METEOR | 0 to 1 | Matches words as written and in dictionary form (the stem in English), no synonyms |
 | CIDEr-D | 0 to 10 | Needs two or more different trusted texts, and changes with the set of them. Use it only for short texts: a difference of 20 words in length brings the score close to 0 |
-| SPICE-LLM | 0 to 1 | Claude extracts objects, attributes, and relations. Not comparable with the SPICE of the paper |
+| SPICE-LLM | 0 to 1 | Claude extracts objects, attributes, and relations. Not comparable with the SPICE of the paper. Off unless you pass `--spice`, because it needs one more LLM call for each text and does not tell wrong facts |
 | BERTScore | 0 to 1 | Needs a [model](#set-up-bertscore) and texts under 512 tokens. Unrelated texts still get about 0.7 |
 
 A score that cannot be computed is N/A with a reason, not 0.
@@ -139,6 +140,7 @@ With several cases, the highest exit code wins. If some facts match, missing fac
 | `--backend` | `api` | `api` or `claude-cli` |
 | `--model` | `claude-opus-5-6` | Claude model that extracts and compares facts |
 | `--claude-bin` | `claude` | Path of the `claude` command, for `--backend claude-cli` |
+| `--spice` | false | Also compute SPICE-LLM. Cannot be used with `--no-llm` |
 | `--no-llm` | false | Send nothing to an LLM |
 | `--corpus` | trusted texts of the input | JSON Lines file whose `ref` texts set the weights of CIDEr-D |
 | `--bert-dir` | none | Directory of the model for BERTScore |
