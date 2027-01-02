@@ -122,10 +122,10 @@ Each score is an object with `score`, `max`, and, if `score` is `null`, `reason`
 | Exit code | Condition |
 |---|---|
 | 0 | None of the conditions below, or you passed `--no-llm` |
-| 1 | A fact contradicts the trusted text, or recall is under `--min-recall` |
+| 1 | A fact contradicts the trusted text, no fact of the trusted text matches (recall is 0), recall is under `--min-recall`, or precision is under `--min-precision` |
 | 2 | Extraction or comparison failed, the trusted text has no facts, or the input or flags are invalid |
 
-With several cases, the highest exit code wins. Missing facts alone give 0 unless you set `--min-recall`.
+With several cases, the highest exit code wins. If some facts match, missing facts alone give 0 unless you set `--min-recall`, and added facts alone give 0 unless you set `--min-precision`.
 
 ## Flags
 
@@ -135,6 +135,7 @@ With several cases, the highest exit code wins. Missing facts alone give 0 unles
 | `--input` | none | JSON Lines file, or `-` for stdin. Cannot be used with `--ref` or `--hyp` |
 | `--format` | `table` | `table` or `json` |
 | `--min-recall` | 0 | Lowest recall, from 0 to 1, that does not give exit code 1 |
+| `--min-precision` | 0 | Lowest precision, from 0 to 1, that does not give exit code 1 |
 | `--backend` | `api` | `api` or `claude-cli` |
 | `--model` | `claude-opus-5-6` | Claude model that extracts and compares facts |
 | `--claude-bin` | `claude` | Path of the `claude` command, for `--backend claude-cli` |

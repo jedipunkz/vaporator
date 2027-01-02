@@ -11,14 +11,18 @@ import (
 
 // A stand-in for the claude command. It tells the three kinds of request apart
 // by their schema, and "still" in the text means not recovered, and
-// "silent" that the text does not say.
+// "silent" that the text does not say. "nothing" means a text without facts, and
+// "invented" one with two more facts. Facts that need a judgment are absent.
 const fakeClaude = `#!/bin/sh
 [ "$1" = --version ] && { echo fake; exit; }
 echo x >> "$FAKE_LOG"
 text=$(cat)
 r=true; case "$text" in *still*) r=false;; *silent*) r=null;; *crash*) exit 1;; esac
+others=; case "$text" in *invented*) others='"x","y"';; esac
 case "$*" in
-*recovered*) o='{"target":"API","cause":null,"scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":null,"recovered":'$r',"others":[]}';;
+*recovered*) o='{"target":"API","cause":null,"scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":null,"recovered":'$r',"others":['$others']}'
+	case "$text" in *nothing*) o='{"target":null,"cause":null,"scope":null,"values":[],"action":null,"recovered":null,"others":[]}';; esac;;
+*judgments*) o='{"judgments":['$(printf %s "$text" | grep -o '"id":"[rh][0-9]*"' | sed 's/.*/{&,"result":"absent","counterpart":""}/' | paste -sd , -)']}';;
 *relations*) o='{"objects":["API"],"attributes":[],"relations":[]}';;
 esac
 echo '{"subtype":"success","structured_output":'$o'}'
@@ -41,22 +45,29 @@ func TestScore(t *testing.T) {
 	good := `{"id":"good","ref":"The API recovered.","hyp":"The API works again."}`
 	bad := `{"id":"bad","ref":"The API recovered.","hyp":"The API is still down."}`
 	silent := `{"id":"silent","ref":"The API recovered.","hyp":"The API failed, silent."}`
+	nothing := `{"id":"nothing","ref":"The API recovered.","hyp":"Cannot summarize, nothing to say."}`
+	invented := `{"id":"invented","ref":"The API recovered.","hyp":"The API works, invented."}`
 	broken := `{"id":"broken","ref":"The DB failed.","hyp":"crash"}`
 	for _, tt := range []struct {
-		name, in  string
-		minRecall string
-		code      int
-		calls     int
+		name, in string
+		flags    string
+		match    int // of the last case
+		facts    int
+		code     int
+		calls    int
 	}{
-		{"all facts match", good, "1", 0, 4},
-		{"contradiction", good + "\n" + bad, "0", 1, 6}, // the reference is the same, so it is sent once
-		{"missing fact", silent, "0.6", 0, 4},           // recall is 2/3
-		{"recall too low", silent, "0.7", 1, 4},
-		{"error wins", broken + "\n" + bad, "0", 2, 8},
+		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 4},
+		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 6},                       // the reference is the same, so it is sent once
+		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 4}, // recall is 2/3
+		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 4},
+		{"no match", nothing, "", 0, 3, 1, 5},                                       // precision is N/A
+		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 5}, // precision is 3/5
+		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 5},
+		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 8},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Remove(log)
-			code, out, errOut := vaporator(t, tt.in, "--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json", "--min-recall", tt.minRecall)
+			code, out, errOut := vaporator(t, tt.in, append([]string{"--input", "-", "--backend", "claude-cli", "--claude-bin", bin, "--format", "json"}, strings.Fields(tt.flags)...)...)
 			if code != tt.code {
 				t.Errorf("exit code %d, want %d\n%s%s", code, tt.code, out, errOut)
 			}
@@ -71,7 +82,7 @@ func TestScore(t *testing.T) {
 			if err := json.Unmarshal([]byte(out), &v); err != nil {
 				t.Fatal(err)
 			}
-			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != 3 || c.Counts.Match < 2 || len(c.Metrics) != 6 {
+			if c := v.Cases[len(v.Cases)-1]; len(c.Facts) != tt.facts || c.Counts.Match != tt.match || len(c.Metrics) != 6 {
 				t.Errorf("%d facts, %d matches and %d metrics", len(c.Facts), c.Counts.Match, len(c.Metrics))
 			}
 			b, _ := os.ReadFile(log)
@@ -122,7 +133,10 @@ func TestBadFlags(t *testing.T) {
 		{"--input", "a", "--claude-bin", "b"},
 		{"--input", "a", "--no-llm", "--model", "b"},
 		{"--input", "a", "--no-llm", "--min-recall", "0.5"},
+		{"--input", "a", "--no-llm", "--min-precision", "0.5"},
 		{"--input", "a", "--min-recall", "1.1"},
+		{"--input", "a", "--min-precision", "1.1"},
+		{"--input", "a", "--min-precision", "NaN"},
 		{"--input", "a", "--min-recall", "NaN"},
 		{"--input", "a", "--format", "xml"},
 		{"--input", "a", "b"},
