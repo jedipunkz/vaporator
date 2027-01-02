@@ -2,6 +2,7 @@ package report
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestTableEscapesControlCharacters(t *testing.T) {
 	r := score.Result{ID: "a", Facts: []facts.Comparison{
 		{Field: "cause", Ref: "x", Hyp: "\x1b[31m", Result: facts.Contradiction},
 	}}
-	if err := Table(&b, Config{Backend: "none"}, []score.Result{r, {FactF1: score.Value{Reason: "a\x1b[2J"}}}); err != nil {
+	if err := Table(&b, Config{Backend: "api"}, []score.Result{r, {ID: "\x1b[1m", Recall: score.Value{Reason: "a\x1b[2J"}, FactF1: score.Value{Reason: "a\x1b[2J"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(b.String(), "\x1b") {
@@ -47,10 +48,13 @@ func TestTable(t *testing.T) {
 	}
 	r.Metrics[5] = score.Value{Reason: "no model"}
 	var b strings.Builder
-	if err := Table(&b, Config{Backend: "none"}, []score.Result{r}); err != nil {
+	if err := Table(&b, Config{Backend: "api", BackendVersion: "v1", Model: "m", MinPrecision: 0.6}, []score.Result{r}); err != nil {
 		t.Fatal(err)
 	}
-	want := `Facts
+	want := `Result: exit code 1
+  precision 0.500 is under --min-precision 0.6
+
+Facts
   match  contradiction  missing  added  precision  recall     F1
       1              0        0      1      0.500   1.000  0.667
 
@@ -64,8 +68,43 @@ Similarity (does not affect the exit code)
 
 Not available
   BERTScore  no model
+
+Run
+  backend  api, v1
+  model    m
+  usage    0 calls, 0 input tokens, 0 output tokens
 `
 	if b.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+func TestJudge(t *testing.T) {
+	v := func(x float64) score.Value { return score.Value{Score: &x} }
+	wrong := facts.Comparison{Field: "cause", Ref: "x", Hyp: "y", Result: facts.Contradiction}
+	match := facts.Comparison{Field: "target", Ref: "x", Hyp: "x", Result: facts.Match}
+	rs := []score.Result{
+		{ID: "right", Precision: v(1), Recall: v(1), Facts: []facts.Comparison{match}},
+		{ID: "wrong", Precision: v(0), Recall: v(0), Facts: []facts.Comparison{wrong, wrong}},
+	}
+	// Every reason of a case is listed, and a case without one is not.
+	got := Judge(Config{Backend: "api", MinRecall: 0.5, MinPrecision: 0.25}, rs)
+	want := Outcome{ExitFail, []Reason{
+		{"wrong", "2 of 2 facts contradict the trusted text"},
+		{"wrong", "no fact of the trusted text matches"},
+		{"wrong", "recall 0.000 is under --min-recall 0.5"},
+		{"wrong", "precision 0.000 is under --min-precision 0.25"},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// A trusted text without facts is an error, also next to a contradiction.
+	got = Judge(Config{Backend: "api"}, []score.Result{{Precision: v(0), Facts: []facts.Comparison{{Field: "cause", Hyp: "y", Result: facts.Contradiction}}}})
+	want = Outcome{ExitError, []Reason{
+		{"", "1 of 1 facts contradicts the trusted text"},
+		{"", "the trusted text has no facts"},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
