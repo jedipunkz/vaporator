@@ -91,17 +91,20 @@ func columns(rs []score.Result) []column {
 // total counts the facts of every case. contradicted is the number of cases with
 // a contradiction, and failed of those whose facts could not be compared.
 func total(rs []score.Result) (n facts.Counts, contradicted, failed int) {
-	var all []facts.Comparison
 	for _, r := range rs {
-		all = append(all, r.Facts...)
+		c := facts.Count(r.Facts)
+		n.Match += c.Match
+		n.Contradiction += c.Contradiction
+		n.Missing += c.Missing
+		n.Added += c.Added
 		if r.Facts == nil {
 			failed++
 		}
-		if facts.Count(r.Facts).Contradiction > 0 {
+		if c.Contradiction > 0 {
 			contradicted++
 		}
 	}
-	return facts.Count(all), contradicted, failed
+	return n, contradicted, failed
 }
 
 // key turns a metric name into a JSON key, for example ROUGE-L into rouge_l.
@@ -269,11 +272,20 @@ func differences(b *strings.Builder, rs []score.Result) {
 			id = "[" + oneLine(r.ID) + "] "
 		}
 		for _, result := range []facts.Result{facts.Contradiction, facts.Missing, facts.Added} {
-			for _, f := range r.Facts {
+			fs := slices.Clone(r.Facts)
+			// Contradictions of one finding count once, so they are shown together.
+			slices.SortStableFunc(fs, func(a, b facts.Comparison) int { return a.Finding - b.Finding })
+			last := 0
+			for _, f := range fs {
 				if f.Result != result {
 					continue
 				}
-				fmt.Fprintf(&out, "  %s%s: %s\n", id, f.Result, f.Field)
+				same := ""
+				if f.Finding != 0 && f.Finding == last {
+					same = " (same finding)"
+				}
+				last = f.Finding
+				fmt.Fprintf(&out, "  %s%s: %s%s\n", id, f.Result, f.Field, same)
 				var rows [][2]string
 				if f.Ref != nil {
 					rows = append(rows, [2]string{"ref", text(f.Ref)})

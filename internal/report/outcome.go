@@ -44,11 +44,12 @@ func Judge(cfg Config, rs []score.Result) Outcome {
 			continue
 		}
 		if n := facts.Count(r.Facts).Contradiction; n > 0 {
-			verb := "contradict"
+			// Not "of N facts": several facts can be about one finding.
+			s := "s"
 			if n == 1 {
-				verb = "contradicts"
+				s = ""
 			}
-			add(ExitFail, "%d of %d facts %s the trusted text", n, len(r.Facts), verb)
+			add(ExitFail, "%d contradiction%s with the trusted text", n, s)
 		}
 		if recall := r.Recall.Score; recall == nil {
 			add(ExitError, "the trusted text has no facts")

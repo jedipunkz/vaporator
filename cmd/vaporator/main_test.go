@@ -22,7 +22,7 @@ others=; case "$text" in *invented*) others='"x","y"';; esac
 case "$*" in
 *recovered*) o='{"target":"API","cause":null,"scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":null,"recovered":'$r',"others":['$others']}'
 	case "$text" in *nothing*) o='{"target":null,"cause":null,"scope":null,"values":[],"action":null,"recovered":null,"others":[]}';; esac;;
-*judgments*) o='{"judgments":['$(printf %s "$text" | grep -o '"id":"[rh][0-9]*"' | sed 's/.*/{&,"result":"absent","counterpart":""}/' | paste -sd , -)']}';;
+*judgments*) o='{"judgments":['$(printf %s "$text" | sed 's/.*"generated_facts"//' | grep -o '"id":"[rh][0-9]*"' | sed 's/.*/{&,"result":"absent","counterpart":""}/' | paste -sd , -)']}';;
 *relations*) o='{"objects":["API"],"attributes":[],"relations":[]}';;
 esac
 echo '{"subtype":"success","structured_output":'$o'}'
@@ -60,13 +60,13 @@ func TestScore(t *testing.T) {
 		reasons  string
 	}{
 		{"all facts match", good, "--min-recall 1 --min-precision 1", 3, 3, 0, 2, right},
-		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 3, "[bad] 1 of 3 facts contradicts the trusted text"}, // the reference is the same, so it is sent once
-		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 3, right},                       // recall is 2/3
+		{"contradiction", good + "\n" + bad, "", 2, 3, 1, 3, "[bad] 1 contradiction with the trusted text"}, // the reference is the same, so it is sent once
+		{"missing fact", silent, "--min-recall 0.6 --min-precision 1", 2, 3, 0, 3, right},                   // recall is 2/3
 		{"recall too low", silent, "--min-recall 0.7", 2, 3, 1, 3, "[silent] recall 0.667 is under --min-recall 0.7"},
 		{"no match", nothing, "", 0, 3, 1, 3, "[nothing] no fact of the trusted text matches"}, // precision is N/A
 		{"added facts", invented, "--min-recall 1 --min-precision 0.6", 3, 5, 0, 3, right},     // precision is 3/5
 		{"precision too low", invented, "--min-precision 0.7", 3, 5, 1, 3, "[invented] precision 0.600 is under --min-precision 0.7"},
-		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 4, "[broken] facts were not compared: | [bad] 1 of 3 facts contradicts the trusted text"},
+		{"error wins", broken + "\n" + bad, "", 2, 3, 2, 4, "[broken] facts were not compared: | [bad] 1 contradiction with the trusted text"},
 		{"no facts in either text", empty, "", 0, 0, 2, 2, "[empty] the trusted text has no facts"},
 		{"SPICE-LLM", good, "--spice", 3, 3, 0, 4, right},
 	} {

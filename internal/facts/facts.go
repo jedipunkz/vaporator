@@ -114,6 +114,9 @@ type Comparison struct {
 	// contradiction. They are empty if code found the result without the LLM.
 	RefQuote string `json:"ref_quote,omitempty"`
 	HypQuote string `json:"hyp_quote,omitempty"`
+	// Finding is the number of a contradiction. Comparisons of one case with the
+	// same number are about the same wrong statement.
+	Finding int `json:"finding,omitempty"`
 }
 
 // normalize removes differences in width, case, spaces and punctuation.
@@ -126,8 +129,9 @@ func normalize(s string) string {
 	}, norm.NFKC.String(s))
 }
 
-// Counts is the number of facts with each result. They are shown next to the
-// rates, because one contradiction among many matches still gives a high F1.
+// Counts is the number of facts with each result, but a finding with several
+// contradictions counts once. They are shown next to the rates, because one
+// contradiction among many matches still gives a high F1.
 type Counts struct {
 	Match         int `json:"match"`
 	Contradiction int `json:"contradiction"`
@@ -135,14 +139,19 @@ type Counts struct {
 	Added         int `json:"added"`
 }
 
+// Count counts the comparisons of one case.
 func Count(cs []Comparison) Counts {
 	var n Counts
+	seen := map[int]bool{}
 	for _, c := range cs {
 		switch c.Result {
 		case Match:
 			n.Match++
 		case Contradiction:
-			n.Contradiction++
+			if c.Finding == 0 || !seen[c.Finding] {
+				n.Contradiction++
+			}
+			seen[c.Finding] = true
 		case Missing:
 			n.Missing++
 		case Added:
