@@ -90,7 +90,7 @@ func TestJudge(t *testing.T) {
 	// Every reason of a case is listed, and a case without one is not.
 	got := Judge(Config{Backend: "api", MinRecall: 0.5, MinPrecision: 0.25}, rs)
 	want := Outcome{ExitFail, []Reason{
-		{"wrong", "2 of 2 facts contradict the trusted text"},
+		{"wrong", "2 contradictions with the trusted text"},
 		{"wrong", "no fact of the trusted text matches"},
 		{"wrong", "recall 0.000 is under --min-recall 0.5"},
 		{"wrong", "precision 0.000 is under --min-precision 0.25"},
@@ -101,7 +101,7 @@ func TestJudge(t *testing.T) {
 	// A trusted text without facts is an error, also next to a contradiction.
 	got = Judge(Config{Backend: "api"}, []score.Result{{Precision: v(0), Facts: []facts.Comparison{{Field: "cause", Hyp: "y", Result: facts.Contradiction}}}})
 	want = Outcome{ExitError, []Reason{
-		{"", "1 of 1 facts contradicts the trusted text"},
+		{"", "1 contradiction with the trusted text"},
 		{"", "the trusted text has no facts"},
 	}}
 	if !reflect.DeepEqual(got, want) {
@@ -170,5 +170,37 @@ func TestQuotes(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `"ref_quote": "only in the JSON"`) || strings.Count(b.String(), "hyp_quote") != 1 {
 		t.Errorf("wrong quotes in\n%s", b.String())
+	}
+}
+
+func TestFindingsCountOnce(t *testing.T) {
+	r := score.Result{ID: "a", Recall: score.Value{Score: new(0.5)}, Facts: []facts.Comparison{
+		{Field: "cause", Ref: "x", Hyp: "y", Result: facts.Contradiction, Finding: 2},
+		{Field: "recovered", Ref: true, Hyp: false, Result: facts.Contradiction, Finding: 1},
+		{Field: "others", Hyp: "still down", Result: facts.Contradiction, Finding: 1},
+	}}
+	if got := Judge(Config{Backend: "api"}, []score.Result{r}).Reasons[0].Reason; got != "2 contradictions with the trusted text" {
+		t.Errorf("got %q", got)
+	}
+	// The numbers start again in every case.
+	if n, _, _ := total([]score.Result{r, r}); n.Contradiction != 4 {
+		t.Errorf("total = %+v", n)
+	}
+	var b strings.Builder
+	if err := Table(&b, Config{Backend: "api"}, []score.Result{r}); err != nil {
+		t.Fatal(err)
+	}
+	want := `Differences
+  [a] contradiction: recovered
+    ref  true
+    hyp  false
+  [a] contradiction: others (same finding)
+    hyp  "still down"
+  [a] contradiction: cause
+    ref  "x"
+    hyp  "y"
+`
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
 	}
 }

@@ -70,7 +70,7 @@ func TestCompare(t *testing.T) {
 		},
 		{
 			"extracted from one text only, but both say it", `,"others":["detected at 14:09"]`, `,"others":[]`,
-			`{"id":"r5","result":"match","counterpart":"","quote":"generated"}`, Counts{Match: 6}, 1, 1,
+			`{"id":"r6","result":"match","counterpart":"","quote":"generated"}`, Counts{Match: 6}, 1, 1,
 		},
 		{
 			"a contradiction stays when the sides disagree", "payment API", "login API",
@@ -188,7 +188,7 @@ func TestQuotes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := cs[0], (Comparison{"target", "payment API", "login API", Contradiction, "The trusted  text", "the GENERATED\uff54ext"}); got != want {
+		if got, want := cs[0], (Comparison{"target", "payment API", "login API", Contradiction, "The trusted  text", "the GENERATED\uff54ext", 1}); got != want {
 			t.Errorf("got %+v, want %+v", got, want)
 		}
 		if cs[1].RefQuote != "" || cs[1].HypQuote != "" || c.Usage().Calls != 2 {
@@ -208,6 +208,75 @@ func TestQuotes(t *testing.T) {
 	cs, err := Compare(t.Context(), c, refText, hypText, refs, hyps)
 	if err != nil || cs[0].Result != Missing || cs[0].HypQuote != "" {
 		t.Errorf("got %+v %v", cs, err)
+	}
+}
+
+func TestFindings(t *testing.T) {
+	yes, no := true, false
+	others := func(s ...string) Facts { return Facts{Others: s} }
+	wrong := func(id, counterpart string) string {
+		quote := "generated"
+		if id[0] == 'h' {
+			quote = "trusted"
+		}
+		return fmt.Sprintf(`{"id":%q,"result":"contradiction","counterpart":%q,"quote":%q}`, id, counterpart, quote)
+	}
+	absent := func(id string) string {
+		return fmt.Sprintf(`{"id":%q,"result":"absent","counterpart":"","quote":""}`, id)
+	}
+	for _, tt := range []struct {
+		name      string
+		ref, hyp  Facts
+		judgments []string
+		rows      int // contradictions that are listed
+		want      int // and counted
+	}{
+		{"both name each other", others("a"), others("b"), []string{wrong("r1", "h1"), wrong("h1", "r1")}, 1, 1},
+		{"only the trusted one names the other", others("a"), others("b"), []string{wrong("r1", "h1"), wrong("h1", "")}, 1, 1},
+		{"only the generated one names the other", others("a"), others("b"), []string{wrong("r1", ""), wrong("h1", "r1")}, 2, 1},
+		{"no names", others("a"), others("b"), []string{wrong("r1", ""), wrong("h1", "")}, 2, 2},
+		{"two generated facts contradict one", others("a"), others("b", "c"), []string{wrong("r1", "h1"), wrong("h1", "r1"), wrong("h2", "r1")}, 2, 1},
+		{"two trusted facts contradict one", others("a", "b"), others("c"), []string{wrong("r1", "h1"), wrong("r2", "h1"), wrong("h1", "r1")}, 2, 1},
+		{"two pairs", others("a", "b"), others("c", "d"), []string{wrong("r1", "h1"), wrong("h1", "r1"), wrong("r2", "h2"), wrong("h2", "r2")}, 2, 2},
+		{"different facts next to a pair", others("a", "b"), others("c"), []string{wrong("r1", "h1"), wrong("h1", "r1"), wrong("r2", "")}, 2, 2},
+		{"a chain does not merge pairs", others("a", "b"), others("c", "d"), []string{wrong("r1", "h1"), wrong("h1", "r2"), wrong("r2", "h2"), wrong("h2", "r2")}, 2, 2},
+		{"a chain does not merge through a fact that joined", others("a", "b"), others("c", "d"), []string{wrong("r1", "h1"), wrong("h1", "r1"), wrong("r2", "h1"), wrong("h2", "r2")}, 3, 2},
+		{"unknown ids connect nothing", others("a"), others("b", "c"), []string{absent("r1"), wrong("h1", "r9"), wrong("h2", "r9")}, 2, 2},
+		{"ids of the same text connect nothing", others("a"), others("b", "c"), []string{absent("r1"), wrong("h1", "h2"), wrong("h2", "h1")}, 2, 2},
+		{"generated fact contradicts a field that code compared", Facts{Recovered: &yes}, Facts{Recovered: &no, Others: []string{"b"}}, []string{wrong("h2", "r1")}, 2, 1},
+		{"trusted fact contradicts a field that code compared", Facts{Recovered: &no, Others: []string{"a"}}, Facts{Recovered: &yes}, []string{wrong("r2", "h1")}, 2, 1},
+		{"other error next to a field that code compared", Facts{Recovered: &yes}, Facts{Recovered: &no, Others: []string{"b"}}, []string{wrong("h2", "")}, 2, 2},
+		{"two facts contradict a fact that matches", Facts{Recovered: &yes}, Facts{Recovered: &yes, Others: []string{"b", "c"}}, []string{wrong("h2", "r1"), wrong("h3", "r1")}, 2, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := llm.NewClient(answer{t, strings.Join(tt.judgments, ",")}, 1)
+			cs, err := Compare(t.Context(), c, refText, hypText, tt.ref, tt.hyp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, refs, hyps := 0, 0, 0
+			for _, c := range cs {
+				if c.Result == Contradiction {
+					rows++
+				}
+				if (c.Result == Contradiction) != (c.Finding != 0) {
+					t.Errorf("wrong finding in %+v", c)
+				}
+				if c.Ref != nil {
+					refs++
+				}
+				if c.Hyp != nil {
+					hyps++
+				}
+			}
+			if got := Count(cs).Contradiction; rows != tt.rows || got != tt.want {
+				t.Errorf("%d rows and %d findings, want %d and %d: %+v", rows, got, tt.rows, tt.want, cs)
+			}
+			// The rates still see every fact.
+			if r, h := len(tt.ref.items("r")), len(tt.hyp.items("h")); refs != r || hyps != h {
+				t.Errorf("%d and %d facts are listed, want %d and %d", refs, hyps, r, h)
+			}
+		})
 	}
 }
 

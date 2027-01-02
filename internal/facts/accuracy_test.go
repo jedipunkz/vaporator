@@ -103,7 +103,7 @@ func kind(ctx context.Context, t *testing.T, client *llm.Client, c input.Case, r
 	}
 	for _, x := range cs {
 		if x.Result != facts.Match {
-			t.Logf("%s: %s %s: ref %v, hyp %v", c.ID, x.Result, x.Field, x.Ref, x.Hyp)
+			t.Logf("%s: %s %s: ref %v, hyp %v, finding %d", c.ID, x.Result, x.Field, x.Ref, x.Hyp, x.Finding)
 		}
 	}
 	switch n := facts.Count(cs); {

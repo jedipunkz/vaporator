@@ -72,7 +72,7 @@ With several cases, each case is a row. Below them are the total, the number of 
 
 ```
 Result: exit code 1
-  [db-pool/wrong] 1 of 5 facts contradicts the trusted text
+  [db-pool/wrong] 1 contradiction with the trusted text
 ```
 
 ### Facts
@@ -87,6 +87,8 @@ Result: exit code 1
 - Precision is the share of the facts of the generated text that match.
 - Recall is the share of the facts of the trusted text that match.
 - F1 combines precision and recall.
+
+If several facts contradict the same fact of the other text, they count as one contradiction, for example "not recovered" and "the errors continue" against "recovered". `Differences` marks the further ones with `(same finding)`. Precision and recall still use every fact.
 
 If facts do not match, a `Differences` section lists them.
 
@@ -135,7 +137,7 @@ The language decides how the texts are split into words. If either text has kana
 
 Each score is an object with `score`, `max`, and, if `score` is `null`, `reason`. `counts` and `facts` are `null` if the facts could not be compared.
 
-Each item of `facts` has `field`, `ref`, `hyp`, and `result`. If Claude found a match or a contradiction, `ref_quote` or `hyp_quote` has the passage that shows it.
+Each item of `facts` has `field`, `ref`, `hyp`, and `result`. If Claude found a match or a contradiction, `ref_quote` or `hyp_quote` has the passage that shows it. Each contradiction has a number in `finding`, and contradictions of a case with the same number count once.
 
 ### Exit codes
 
