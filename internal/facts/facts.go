@@ -110,6 +110,10 @@ type Comparison struct {
 	Ref    any    `json:"ref"`
 	Hyp    any    `json:"hyp"`
 	Result Result `json:"result"`
+	// Passages of the trusted and of the generated text that show a match or a
+	// contradiction. They are empty if code found the result without the LLM.
+	RefQuote string `json:"ref_quote,omitempty"`
+	HypQuote string `json:"hyp_quote,omitempty"`
 }
 
 // normalize removes differences in width, case, spaces and punctuation.

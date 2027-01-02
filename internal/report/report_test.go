@@ -27,7 +27,7 @@ func TestStats(t *testing.T) {
 func TestTableEscapesControlCharacters(t *testing.T) {
 	var b strings.Builder
 	r := score.Result{ID: "a", Facts: []facts.Comparison{
-		{Field: "cause", Ref: "x", Hyp: "\x1b[31m", Result: facts.Contradiction},
+		{Field: "cause", Ref: "x", Hyp: "\x1b[31m", Result: facts.Contradiction, RefQuote: "a\x1b[2J", HypQuote: "b\x1b[2J"},
 	}}
 	if err := Table(&b, Config{Backend: "api"}, []score.Result{r, {ID: "\x1b[1m", Recall: score.Value{Reason: "a\x1b[2J"}, FactF1: score.Value{Reason: "a\x1b[2J"}}}); err != nil {
 		t.Fatal(err)
@@ -137,5 +137,38 @@ func TestContradictedCases(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `"contradicted": 1,`) {
 		t.Errorf("no number of contradicted cases in\n%s", b.String())
+	}
+}
+
+func TestQuotes(t *testing.T) {
+	r := score.Result{Facts: []facts.Comparison{
+		{Field: "cause", Ref: "x", Hyp: "x", Result: facts.Match, RefQuote: "only in the JSON"},
+		{Field: "cause", Hyp: "x", Result: facts.Contradiction, RefQuote: "not \"x\""},
+		{Field: "others", Ref: "y", Hyp: "z", Result: facts.Contradiction, RefQuote: "y at 1", HypQuote: "z at 1"},
+	}}
+	var b strings.Builder
+	if err := Table(&b, Config{Backend: "api"}, []score.Result{r}); err != nil {
+		t.Fatal(err)
+	}
+	want := `Differences
+  contradiction: cause
+    hyp        "x"
+    ref quote  "not \"x\""
+  contradiction: others
+    ref        "y"
+    hyp        "z"
+    ref quote  "y at 1"
+    hyp quote  "z at 1"
+
+`
+	if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "JSON") {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+	b.Reset()
+	if err := JSON(&b, Config{Backend: "api"}, []score.Result{r}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"ref_quote": "only in the JSON"`) || strings.Count(b.String(), "hyp_quote") != 1 {
+		t.Errorf("wrong quotes in\n%s", b.String())
 	}
 }

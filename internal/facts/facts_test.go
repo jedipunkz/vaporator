@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -12,6 +13,12 @@ import (
 )
 
 const pool = `{"target":"payment API","cause":"pool exhausted","scope":null,"values":[{"of":"error rate","value":12,"unit":"percent"}],"action":"raised the limit","recovered":true,"others":["detected at 14:09"]}`
+
+// The texts that the facts are checked against. Only the quotes depend on them.
+const (
+	refText = "The trusted text."
+	hypText = "The generated text."
+)
 
 func parse(t *testing.T, s string) Facts {
 	t.Helper()
@@ -39,7 +46,7 @@ func (a answer) Generate(context.Context, llm.Request) (json.RawMessage, llm.Usa
 }
 
 func TestCompare(t *testing.T) {
-	const paired = `{"id":"r1","result":"RESULT","counterpart":"h1"},{"id":"h1","result":"RESULT","counterpart":"r1"}`
+	const paired = `{"id":"r1","result":"RESULT","counterpart":"h1","quote":"generated"},{"id":"h1","result":"RESULT","counterpart":"r1","quote":"trusted"}`
 	for _, tt := range []struct {
 		name              string
 		old, by           string
@@ -50,30 +57,30 @@ func TestCompare(t *testing.T) {
 		{"same", "", "", "", Counts{Match: 6}, 1, 1},
 		{"width and spaces do not count", "payment API", "PAYMENT\uff21\uff30\uff29", "", Counts{Match: 6}, 1, 1},
 		{"not recovered", "true", "false", "", Counts{Match: 5, Contradiction: 1}, 5.0 / 6, 5.0 / 6},
-		{"no word on recovery", "true", "null", `{"id":"r5","result":"absent","counterpart":""}`, Counts{Match: 5, Missing: 1}, 1, 5.0 / 6},
-		{"recovery overlooked", "true", "null", `{"id":"r5","result":"match","counterpart":""}`, Counts{Match: 6}, 1, 1},
-		{"scope added", `"scope":null`, `"scope":"all"`, `{"id":"h3","result":"absent","counterpart":""}`, Counts{Match: 6, Added: 1}, 6.0 / 7, 1},
-		{"scope overlooked", `"scope":null`, `"scope":"all"`, `{"id":"h3","result":"match","counterpart":""}`, Counts{Match: 7}, 1, 1},
+		{"no word on recovery", "true", "null", `{"id":"r5","result":"absent","counterpart":"","quote":""}`, Counts{Match: 5, Missing: 1}, 1, 5.0 / 6},
+		{"recovery overlooked", "true", "null", `{"id":"r5","result":"match","counterpart":"","quote":"generated"}`, Counts{Match: 6}, 1, 1},
+		{"scope added", `"scope":null`, `"scope":"all"`, `{"id":"h3","result":"absent","counterpart":"","quote":""}`, Counts{Match: 6, Added: 1}, 6.0 / 7, 1},
+		{"scope overlooked", `"scope":null`, `"scope":"all"`, `{"id":"h3","result":"match","counterpart":"","quote":"trusted"}`, Counts{Match: 7}, 1, 1},
 		{"paraphrase", "payment API", "API for payments", strings.ReplaceAll(paired, "RESULT", "match"), Counts{Match: 6}, 1, 1},
 		{"other target", "payment API", "login API", strings.ReplaceAll(paired, "RESULT", "contradiction"), Counts{Match: 5, Contradiction: 1}, 5.0 / 6, 5.0 / 6},
 		{
 			"same number of another thing", "error rate", "affected users",
-			`{"id":"r3","result":"absent","counterpart":""},{"id":"h3","result":"absent","counterpart":""}`,
+			`{"id":"r3","result":"absent","counterpart":"","quote":""},{"id":"h3","result":"absent","counterpart":"","quote":""}`,
 			Counts{Match: 5, Missing: 1, Added: 1}, 5.0 / 6, 5.0 / 6,
 		},
 		{
 			"extracted from one text only, but both say it", `,"others":["detected at 14:09"]`, `,"others":[]`,
-			`{"id":"r5","result":"match","counterpart":""}`, Counts{Match: 6}, 1, 1,
+			`{"id":"r5","result":"match","counterpart":"","quote":"generated"}`, Counts{Match: 6}, 1, 1,
 		},
 		{
 			"a contradiction stays when the sides disagree", "payment API", "login API",
-			`{"id":"r1","result":"match","counterpart":"h1"},{"id":"h1","result":"contradiction","counterpart":"r1"}`,
+			`{"id":"r1","result":"match","counterpart":"h1","quote":"generated"},{"id":"h1","result":"contradiction","counterpart":"r1","quote":"trusted"}`,
 			Counts{Match: 6, Contradiction: 1}, 5.0 / 6, 1,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := llm.NewClient(answer{t, tt.judgments}, 1)
-			cs, err := Compare(t.Context(), c, "", "", parse(t, pool), parse(t, strings.Replace(pool, tt.old, tt.by, 1)))
+			cs, err := Compare(t.Context(), c, refText, hypText, parse(t, pool), parse(t, strings.Replace(pool, tt.old, tt.by, 1)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,8 +118,8 @@ func TestOneSidedFieldsAreJudgedInWords(t *testing.T) {
 	} {
 		none := `{"target":null,"cause":null,"scope":null,"values":[],"action":null,"recovered":null,"others":[]}`
 		one := parse(t, strings.Replace(none, `"`+tt.field+`":null`, `"`+tt.field+`":`+tt.value, 1))
-		b := &recorder{answer: answer{t, `{"id":"r1","result":"absent","counterpart":""}`}}
-		cs, err := Compare(t.Context(), llm.NewClient(b, 1), "", "", one, parse(t, none))
+		b := &recorder{answer: answer{t, `{"id":"r1","result":"absent","counterpart":"","quote":""}`}}
+		cs, err := Compare(t.Context(), llm.NewClient(b, 1), refText, hypText, one, parse(t, none))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,10 +133,10 @@ func TestOneSidedFieldsAreJudgedInWords(t *testing.T) {
 }
 
 func TestCompareRejectsBadJudgments(t *testing.T) {
-	r1 := `{"id":"r1","result":"match","counterpart":""}`
-	for _, judgments := range []string{r1, r1 + "," + r1, r1 + `,{"id":"h9","result":"match","counterpart":""}`, r1 + `,{"id":"h1","result":"unsure","counterpart":""}`} {
+	r1 := `{"id":"r1","result":"match","counterpart":"","quote":"generated"}`
+	for _, judgments := range []string{r1, r1 + "," + r1, r1 + `,{"id":"h9","result":"match","counterpart":"","quote":"trusted"}`, r1 + `,{"id":"h1","result":"unsure","counterpart":"","quote":"trusted"}`} {
 		c := llm.NewClient(answer{t, judgments}, 1)
-		_, err := Compare(t.Context(), c, "", "", parse(t, pool), parse(t, strings.Replace(pool, "payment", "login", 1)))
+		_, err := Compare(t.Context(), c, refText, hypText, parse(t, pool), parse(t, strings.Replace(pool, "payment", "login", 1)))
 		if _, ok := errors.AsType[*llm.SchemaError](err); !ok {
 			t.Errorf("%s: got %v, want a SchemaError", judgments, err)
 		}
@@ -154,11 +161,53 @@ func TestInvalidAnswersAreRetried(t *testing.T) {
 		t.Errorf("got %v %v", f, err)
 	}
 
-	r1 := `{"id":"r1","result":"match","counterpart":"h1"}`
-	c = llm.NewClient(&answers{`{"judgments":[` + r1 + `]}`, `{"judgments":[` + r1 + `,{"id":"h1","result":"match","counterpart":"r1"}]}`}, 1)
-	cs, err := Compare(t.Context(), c, "", "", parse(t, pool), parse(t, strings.Replace(pool, "payment API", "API for payments", 1)))
+	r1 := `{"id":"r1","result":"match","counterpart":"h1","quote":"generated"}`
+	c = llm.NewClient(&answers{`{"judgments":[` + r1 + `]}`, `{"judgments":[` + r1 + `,{"id":"h1","result":"match","counterpart":"r1","quote":"trusted"}]}`}, 1)
+	cs, err := Compare(t.Context(), c, refText, hypText, parse(t, pool), parse(t, strings.Replace(pool, "payment API", "API for payments", 1)))
 	if err != nil || Count(cs) != (Counts{Match: 6}) || c.Usage().Calls != 2 {
 		t.Errorf("got %v %v after %d calls", cs, err, c.Usage().Calls)
+	}
+}
+
+func TestQuotes(t *testing.T) {
+	refs, hyps := parse(t, pool), parse(t, strings.Replace(pool, "payment API", "login API", 1))
+	judgments := func(result, hypQuote, refQuote string) string {
+		return fmt.Sprintf(`{"judgments":[{"id":"r1","result":%q,"counterpart":"h1","quote":%q},{"id":"h1","result":%[1]q,"counterpart":"r1","quote":%[3]q}]}`, result, hypQuote, refQuote)
+	}
+
+	// Width, case, spaces and punctuation may differ.
+	good := judgments("contradiction", "the GENERATED\uff54ext", "The trusted  text")
+	for _, bad := range []string{
+		judgments("contradiction", "", "trusted"),
+		judgments("match", "generated", " \u3002"),
+		judgments("contradiction", "trusted", "trusted"), // from the wrong text
+		judgments("match", "The ... text", "trusted"),
+	} {
+		c := llm.NewClient(&answers{bad, good}, 1)
+		cs, err := Compare(t.Context(), c, refText, hypText, refs, hyps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := cs[0], (Comparison{"target", "payment API", "login API", Contradiction, "The trusted  text", "the GENERATED\uff54ext"}); got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+		if cs[1].RefQuote != "" || cs[1].HypQuote != "" || c.Usage().Calls != 2 {
+			t.Errorf("code quotes in %+v, or %d calls", cs[1], c.Usage().Calls)
+		}
+
+		// A quote that stays wrong is an error and not a result.
+		c = llm.NewClient(&answers{bad, bad, bad}, 1)
+		cs, err = Compare(t.Context(), c, refText, hypText, refs, hyps)
+		if _, ok := errors.AsType[*llm.SchemaError](err); !ok || cs != nil {
+			t.Errorf("got %v %v, want a SchemaError", cs, err)
+		}
+	}
+
+	// An absent fact has nothing to quote.
+	c := llm.NewClient(&answers{judgments("absent", "made up", "")}, 1)
+	cs, err := Compare(t.Context(), c, refText, hypText, refs, hyps)
+	if err != nil || cs[0].Result != Missing || cs[0].HypQuote != "" {
+		t.Errorf("got %+v %v", cs, err)
 	}
 }
 

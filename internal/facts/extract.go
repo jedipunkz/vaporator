@@ -94,7 +94,8 @@ Give exactly one judgment for each fact, by its id. Check a reference fact again
 - match: the other text says the same, also if the wording, the order or the amount of detail differs, if a number is only rounded, or if it clearly follows from what the other text says.
 - contradiction: the other text says something about the same point that cannot be true together with the fact. For example, it differs in the thing concerned, which is the cause and which is the effect, a number, a time, a person or team, affirmation or negation, or whether something was done or is only planned. It is also a contradiction if one text states something as certain and the other gives it only as possible, suspected or still under investigation, no matter which of the two texts is the certain one.
 - absent: the other text does not say it, and does not contradict it.
-In counterpart, give the id of the fact of the other text that says the same or contradicts it, or an empty string if no listed fact does.`
+In counterpart, give the id of the fact of the other text that says the same or contradicts it, or an empty string if no listed fact does.
+In quote, give the passage of the other text that shows a match or a contradiction, so that a person can check it. Copy one contiguous passage word for word, and do not shorten, translate, correct or join anything. It should be short, but clear without the rest of the text. For absent, give an empty string.`
 
 var judgeResults = []string{"match", "contradiction", "absent"}
 
@@ -109,8 +110,9 @@ var judgeSchema = map[string]any{
 					"id":          map[string]any{"type": "string"},
 					"result":      map[string]any{"type": "string", "enum": judgeResults},
 					"counterpart": map[string]any{"type": "string"},
+					"quote":       map[string]any{"type": "string"},
 				},
-				"required":             []string{"id", "result", "counterpart"},
+				"required":             []string{"id", "result", "counterpart", "quote"},
 				"additionalProperties": false,
 			},
 		},
@@ -179,7 +181,7 @@ func Compare(ctx context.Context, c *llm.Client, refText, hypText string, ref, h
 			refs = append(refs, r)
 			continue
 		}
-		out = append(out, Comparison{r.Field, r.value, hyps[i].value, Match})
+		out = append(out, Comparison{Field: r.Field, Ref: r.value, Hyp: hyps[i].value, Result: Match})
 		hyps = slices.Delete(hyps, i, i+1)
 	}
 	if len(refs)+len(hyps) > 0 {
@@ -202,7 +204,7 @@ func exact[T comparable](field string, ref, hyp **T) []Comparison {
 	if *ref == nil || *hyp == nil {
 		return nil
 	}
-	c := Comparison{field, **ref, **hyp, Contradiction}
+	c := Comparison{Field: field, Ref: **ref, Hyp: **hyp, Result: Contradiction}
 	if **ref == **hyp {
 		c.Result = Match
 	}
@@ -218,7 +220,7 @@ func judge(ctx context.Context, c *llm.Client, refText, hypText string, refs, hy
 	if err != nil {
 		return nil, err
 	}
-	type judgment struct{ ID, Result, Counterpart string }
+	type judgment struct{ ID, Result, Counterpart, Quote string }
 	var answer struct{ Judgments []judgment }
 	var byID map[string]judgment
 	check := func() error {
@@ -232,9 +234,22 @@ func judge(ctx context.Context, c *llm.Client, refText, hypText string, refs, hy
 		if len(answer.Judgments) != len(refs)+len(hyps) {
 			return fmt.Errorf("%d judgments for %d facts", len(answer.Judgments), len(refs)+len(hyps))
 		}
-		for _, it := range slices.Concat(refs, hyps) {
-			if _, ok := byID[it.ID]; !ok {
-				return errors.New("no judgment for fact " + it.ID)
+		for _, side := range []struct {
+			items []item
+			other string
+		}{{refs, normalize(hypText)}, {hyps, normalize(refText)}} {
+			for _, it := range side.items {
+				j, ok := byID[it.ID]
+				if !ok {
+					return errors.New("no judgment for fact " + it.ID)
+				}
+				if j.Result == "absent" {
+					continue
+				}
+				// A made-up quote would look like proof.
+				if q := normalize(j.Quote); q == "" || !strings.Contains(side.other, q) {
+					return fmt.Errorf("the quote for fact %s is not in the other text: %q", j.ID, j.Quote)
+				}
 			}
 		}
 		return nil
@@ -249,22 +264,28 @@ func judge(ctx context.Context, c *llm.Client, refText, hypText string, refs, hy
 		}
 		return absent
 	}
+	quote := func(id string) string {
+		if byID[id].Result == "absent" {
+			return ""
+		}
+		return byID[id].Quote
+	}
 	var out []Comparison
 	for _, r := range refs {
-		cmp := Comparison{Field: r.Field, Ref: r.value, Result: result(r.ID, Missing)}
+		cmp := Comparison{Field: r.Field, Ref: r.value, Result: result(r.ID, Missing), HypQuote: quote(r.ID)}
 		// Join the two sides of one finding, so that it counts once. Sides with
 		// different results stay apart, so that no contradiction gets lost.
 		i := slices.IndexFunc(hyps, func(h item) bool {
 			return h.ID == byID[r.ID].Counterpart && result(h.ID, Added) == cmp.Result
 		})
 		if i >= 0 {
-			cmp.Hyp = hyps[i].value
+			cmp.Hyp, cmp.RefQuote = hyps[i].value, quote(hyps[i].ID)
 			hyps = slices.Delete(hyps, i, i+1)
 		}
 		out = append(out, cmp)
 	}
 	for _, h := range hyps {
-		out = append(out, Comparison{Field: h.Field, Hyp: h.value, Result: result(h.ID, Added)})
+		out = append(out, Comparison{Field: h.Field, Hyp: h.value, Result: result(h.ID, Added), RefQuote: quote(h.ID)})
 	}
 	return out, nil
 }
