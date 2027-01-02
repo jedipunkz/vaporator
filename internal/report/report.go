@@ -88,17 +88,20 @@ func columns(rs []score.Result) []column {
 	return out
 }
 
-// total counts the facts of every case. failed is the number of cases whose
-// facts could not be compared.
-func total(rs []score.Result) (n facts.Counts, failed int) {
+// total counts the facts of every case. contradicted is the number of cases with
+// a contradiction, and failed of those whose facts could not be compared.
+func total(rs []score.Result) (n facts.Counts, contradicted, failed int) {
 	var all []facts.Comparison
 	for _, r := range rs {
 		all = append(all, r.Facts...)
 		if r.Facts == nil {
 			failed++
 		}
+		if facts.Count(r.Facts).Contradiction > 0 {
+			contradicted++
+		}
 	}
-	return facts.Count(all), failed
+	return facts.Count(all), contradicted, failed
 }
 
 // key turns a metric name into a JSON key, for example ROUGE-L into rouge_l.
@@ -126,9 +129,10 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 		Result  Outcome  `json:"result"`
 		Cases   []result `json:"cases"`
 		Summary struct {
-			Counts      facts.Counts     `json:"counts"`
-			NotCompared int              `json:"not_compared"`
-			Metrics     map[string]Stats `json:"metrics"`
+			Counts       facts.Counts     `json:"counts"`
+			Contradicted int              `json:"contradicted"`
+			NotCompared  int              `json:"not_compared"`
+			Metrics      map[string]Stats `json:"metrics"`
 		} `json:"summary"`
 	}{Config: cfg, Result: Judge(cfg, rs)}
 	for _, r := range rs {
@@ -144,7 +148,7 @@ func JSON(w io.Writer, cfg Config, rs []score.Result) error {
 		}
 		out.Cases = append(out.Cases, c)
 	}
-	out.Summary.Counts, out.Summary.NotCompared = total(rs)
+	out.Summary.Counts, out.Summary.Contradicted, out.Summary.NotCompared = total(rs)
 	out.Summary.Metrics = map[string]Stats{}
 	for _, c := range columns(rs) {
 		out.Summary.Metrics[key(c.name)] = stats(c.values)
@@ -164,7 +168,7 @@ func Table(w io.Writer, cfg Config, rs []score.Result) error {
 	cols := columns(rs)
 	rates, metrics := cols[:3], cols[3:]
 
-	n, failed := total(rs)
+	n, contradicted, failed := total(rs)
 	if failed < len(rs) {
 		rows := [][]string{{"", "match", "contradiction", "missing", "added", "precision", "recall", "F1"}}
 		for i, r := range rs {
@@ -176,6 +180,9 @@ func Table(w io.Writer, cfg Config, rs []score.Result) error {
 		}
 		if len(rs) > 1 {
 			rows = append(rows, slices.Concat([]string{"total"}, countCells(n), make([]string, len(rates))))
+			// F1 can be higher for a case with a wrong fact than for one that only
+			// leaves facts out, so this comes before the statistics.
+			rows = append(rows, slices.Concat([]string{"contradicted", "", fmt.Sprintf("%d/%d", contradicted, len(rs)-failed)}, make([]string, 2+len(rates))))
 			rows = append(rows, statRows(rates, 4)...)
 		}
 		section(&b, "Facts", rows)
